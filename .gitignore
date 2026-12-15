@@ -1,0 +1,15 @@
+# 生成物（云端会重新生成，不入库）
+成片/
+# Python 缓存与虚拟环境
+__pycache__/
+*.pyc
+.venv/
+venv/
+# 密钥与环境变量
+*.pem
+*.key
+.env
+GH_TOKEN*
+# 系统文件
+.DS_Store
+Thumbs.db

@@ -1,0 +1,121 @@
+"""ShortVideoKit —— 玄学科普短视频工作流对外主入口。
+
+用法：
+    from kit import ShortVideoKit
+    k = ShortVideoKit()
+    k.check_compliance("二十四节气科普")   # -> (True, [])
+    k.latest_card()                       # -> dict | None
+    result = k.run()                       # 走完整流程，产出成片 + 发布信息卡
+"""
+from __future__ import annotations
+
+import json
+import shutil
+from datetime import datetime
+from pathlib import Path
+
+from src import compose, config, content
+from src.compliance import check_compliance
+from src.visual import render_frames, split_sentences, write_srt
+
+
+class ShortVideoKit:
+    def __init__(self, base: Path | None = None):
+        # base 仅用于测试隔离；默认走 config.BASE（基于 __file__）
+        self.base = Path(base) if base else config.BASE
+        self.pending = self.base / "成片" / "待审核"
+
+    # ---------- 对外合规接口 ----------
+    def check_compliance(self, text: str) -> tuple[bool, list[str]]:
+        return check_compliance(text)
+
+    # ---------- 对外信息卡接口 ----------
+    def latest_card(self) -> dict | None:
+        """读取最近一次生成的发布信息卡；没有则返回 None。"""
+        if not self.pending.exists():
+            return None
+        cards = sorted(
+            self.pending.glob("*/发布信息卡.json"),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        if not cards:
+            return None
+        try:
+            return json.loads(cards[0].read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            return None
+
+    # ---------- 完整流程 ----------
+    def run(self, topic: str | None = None) -> dict:
+        config.ensure_dirs()
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        out_dir = self.pending / ts
+        work = out_dir / "_work"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        work.mkdir(parents=True, exist_ok=True)
+
+        # 1) 选题 -> 标题 -> 口播稿
+        topic = topic or content.pick_topic()
+        title = content.make_title(topic)
+        script = content.make_script(topic)
+        (out_dir / "口播稿.txt").write_text(script, encoding="utf-8")
+        print(f"[1/6] 选题完成：{topic}")
+        print(f"      标题：{title}")
+
+        # 2) 合规检查
+        passed, issues = self.check_compliance(script)
+        if not passed:
+            print(f"[2/6] 合规检查未通过：{issues}")
+        else:
+            print(f"[2/6] 合规检查通过（提示 {len(issues)} 条）")
+
+        # 3) 配音
+        from src import voice
+
+        wav = work / "voice.wav"
+        try:
+            engine = voice.synth(script, wav)
+        except voice.TTSError as exc:
+            # 如实报错，不跳过、不造假
+            raise RuntimeError(f"配音失败（卡在第 3 步 AI 配音）：{exc}") from exc
+        print(f"[3/6] 配音完成：{engine}")
+
+        # 4) 画面 + 字幕烧录
+        sentences = split_sentences(script)
+        frames = render_frames(title, sentences, work / "frames")
+        duration = compose.probe_duration(wav)
+        per = duration / max(len(sentences), 1)
+        write_srt(sentences, [per] * len(sentences), out_dir / "字幕.srt")
+        shutil.copy(wav, out_dir / "配音.wav")
+        print(f"[4/6] 画面与字幕完成：{len(frames)} 帧，音频 {duration:.1f}s")
+
+        # 5) 合成竖屏成片
+        video = out_dir / "video.mp4"
+        try:
+            real_duration = compose.compose(frames, wav, video, duration)
+        except compose.ComposeError as exc:
+            raise RuntimeError(f"合成失败（卡在第 5 步竖屏成片）：{exc}") from exc
+        print(f"[5/6] 成片完成：{video}")
+
+        # 6) 发布信息卡（仅物料信息，不含任何自动发布代码）
+        cards = {
+            "选题": topic,
+            "标题": title,
+            "口播稿字数": len(script.replace("\n", "")),
+            "视频时长秒": round(real_duration, 2),
+            "成片相对路径": str(video.relative_to(self.base)).replace("\\", "/"),
+            "字幕文件": "字幕.srt",
+            "配音引擎": engine,
+            "合规检查": {"通过": passed, "提示": issues},
+            "发布时间建议": "人工审核后，在平台官方『定时发布』入口手动设置",
+            "话题标签建议": [topic, "科普", "传统文化"],
+            "生成时间": ts,
+            "审核状态": "待人工审核",
+        }
+        card_path = out_dir / "发布信息卡.json"
+        card_path.write_text(
+            json.dumps(cards, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        print(f"[6/6] 发布信息卡完成：{card_path}")
+        return cards

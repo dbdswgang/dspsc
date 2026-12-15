@@ -1,0 +1,49 @@
+name: 每日玄学科普短视频生成
+
+# 触发方式：
+#   schedule      - 云端定时自动出片（UTC 0 0 * * * = 北京时间 08:00）
+#   workflow_dispatch - 手机 GitHub App / 网页手动点按钮触发
+on:
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 安装 ffmpeg 与中文字体
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-noto-cjk
+
+      - name: 安装 Python 依赖
+        run: python -m pip install --upgrade pip && python -m pip install -r requirements.txt
+
+      - name: 生成成片（可选大模型写稿，未配置则用内置模板）
+        env:
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_API_ENDPOINT: ${{ secrets.LLM_API_ENDPOINT }}
+          LLM_MODEL: ${{ secrets.LLM_MODEL }}
+          TTS_ENGINE: edge
+          SHORTVIDEO_FONT: /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
+          SHORTVIDEO_FONT_BOLD: /usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc
+        run: python run_daily.py
+
+      - name: 上传成片与发布信息卡（供人工审核后手动发布）
+        uses: actions/upload-artifact@v4
+        with:
+          name: 成片-${{ github.run_number }}
+          path: 成片/待审核/
+          if-no-files-found: error

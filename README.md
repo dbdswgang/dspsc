@@ -1,0 +1,43 @@
+# 玄学科普短视频自动生成工作流
+
+自动完成：选题 → 标题 → 口播稿 → AI 配音 → 素材混剪 → 字幕 → 竖屏成片 → 发布物料，
+并生成「发布信息卡」。**只做生成 + 人工审核 + 官方定时发布引导，绝无程序化自动发布代码。**
+
+## 三种运行方式
+
+| 场景 | 方式 |
+| --- | --- |
+| 本地手动 | `python3.11 run_daily.py` 或双击 `scripts/run_daily.bat` |
+| 本地自动 | 管理员运行 `powershell -ExecutionPolicy Bypass -File scripts/setup_windows_task.ps1`（每天 08:00） |
+| 手机手动 / 云端自动 | GitHub Actions：Actions 页点 `Run workflow` 手动触发；定时 `0 0 * * *` UTC = 北京 08:00 |
+
+云端产物在 Actions 运行的 Artifacts 里下载：`成片-<run号>`。换手机不影响，登录同一 GitHub 账号即可。
+
+## 依赖
+
+- Python 3.11、ffmpeg/ffprobe、中文字体（默认 Noto Sans CJK）
+- 环境变量（可选，均非必需）：
+  - `LLM_API_KEY` / `LLM_API_ENDPOINT` / `LLM_MODEL`：大模型写稿，不配用内置模板
+  - `TTS_ENGINE=edge` + `TTS_VOICE`：使用 edge-tts 在线配音；默认离线 pyttsx3
+  - `SHORTVIDEO_FONT` / `SHORTVIDEO_FONT_BOLD`：自定义中文字体路径
+  - `FFMPEG_BIN` / `FFPROBE_BIN`：自定义 ffmpeg 可执行文件路径
+
+## 合规说明
+
+发布前**必须人工审核**。工作流不接触抖音/快手等平台的发布接口，
+`发布信息卡.json` 只给出标题、标签、时长、发布时间建议，由人在平台官方「定时发布」入口手动设置。
+
+## 目录
+
+- `成片/待审核/<时间戳>/`：`video.mp4`、`发布信息卡.json`、`字幕.srt`、`口播稿.txt`、`配音.wav`
+- `data/选题库.md`、`data/口播稿库.md`：可自行维护内容源
+
+## Python API
+
+```python
+from kit import ShortVideoKit
+k = ShortVideoKit()
+k.check_compliance("二十四节气科普")  # (True, [])
+k.latest_card()                       # 最近一次发布信息卡 dict
+k.run()                               # 完整生成一次
+```
