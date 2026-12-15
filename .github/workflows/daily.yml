@@ -49,6 +49,40 @@ jobs:
       - name: 安装 Python 依赖
         run: $PY -m pip install --upgrade pip && $PY -m pip install -r requirements.txt
 
+      # 网页生图后端（HelloGen / image.z.ai）需要的 Node + Chrome + 登录态。
+      # 登录态含账号 cookie，只从 Secrets 注入并即时解码到 scripts/，绝不入库。
+      - name: 安装 Node.js 与网页生图依赖
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: 安装 playwright-core
+        run: npm install --no-save playwright-core@^1.66.0
+
+      - name: 安装 Google Chrome
+        run: |
+          curl -fsSL https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -o /tmp/chrome.deb
+          sudo apt-get install -y /tmp/chrome.deb || sudo apt-get -f install -y
+          google-chrome --version
+
+      - name: 还原网页生图登录态（仅当 Secret 已配置）
+        env:
+          HELLOGEN_STATE_B64: ${{ secrets.HELLOGEN_STATE_B64 }}
+          ZAI_STATE_B64: ${{ secrets.ZAI_STATE_B64 }}
+        run: |
+          if [ -n "$HELLOGEN_STATE_B64" ]; then
+            printf '%s' "$HELLOGEN_STATE_B64" | base64 -d > scripts/.hellogen-state.json
+            echo "已还原 HelloGen 登录态"
+          else
+            echo "未配置 HELLOGEN_STATE_B64，HelloGen 后端本次跳过"
+          fi
+          if [ -n "$ZAI_STATE_B64" ]; then
+            printf '%s' "$ZAI_STATE_B64" | base64 -d > scripts/.zai-state.json
+            echo "已还原 image.z.ai 登录态"
+          else
+            echo "未配置 ZAI_STATE_B64，image.z.ai 后端本次跳过"
+          fi
+
       # 美人篆字体随仓库分发（用户已确认授权无异议），checkout 后直接用。
       # FONT_SEAL_URL 可选：配了就用它覆盖仓库内字体（适合换字体/更新版本）。
       - name: 准备美人篆字体
@@ -86,6 +120,10 @@ jobs:
           LLM_MODEL: deepseek-flash
           TTS_ENGINE: edge
           TTS_VOICE: zh-CN-YunyangNeural
+          # 网页生图：无头 Chrome + 无交互模式（登录态失效直接降级，不弹窗卡死）
+          CHROME: /usr/bin/google-chrome
+          SHORTVIDEO_CLOUD: '1'
+          NODE_TLS_REJECT_UNAUTHORIZED: '0'
           SHORTVIDEO_TOPIC: ${{ github.event.inputs.topic }}
           SHORTVIDEO_FONT: /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
           SHORTVIDEO_FONT_BOLD: /usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc

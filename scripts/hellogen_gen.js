@@ -23,7 +23,8 @@ const authGuard = require('./auth_guard');
 
 const BASE = path.resolve(__dirname, '..');
 const STATE_PATH = path.join(__dirname, '.hellogen-state.json');
-const CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+// 云端(CI)由 workflow 注入 CHROME=/usr/bin/google-chrome；本地回退 Windows 默认路径。
+const CHROME = process.env.CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const API = 'https://api.hellogen.ai';
 
 function parseArgs(argv) {

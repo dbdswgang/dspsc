@@ -331,8 +331,13 @@ def _backend_ready(backend: str) -> tuple[bool, str]:
         if not (config.BASE / "scripts" / script).exists():
             return False, "脚本不存在"
         if not (config.BASE / "scripts" / name).exists():
-            # 不在此处直接判死：gen 脚本内 auth_guard 会自动续期/弹窗登录一次。
-            # 本地有 node_modules 才说明能跑网页自动化；否则（如云端 runner）跳过。
+            # 云端无显示器、无弹窗能力：登录态未从 Secret 还原就直接跳过，
+            # 否则 gen 脚本只会失败并熔断，白白浪费一次尝试。
+            if os.environ.get("SHORTVIDEO_CLOUD") == "1" \
+                    or os.environ.get("GITHUB_ACTIONS") == "true":
+                return False, "云端未配置登录态 Secret"
+            # 本地：gen 脚本内 auth_guard 会自动续期/弹窗登录一次。
+            # 有 node_modules 才说明能跑网页自动化。
             if not (config.BASE / "node_modules" / "playwright-core").exists():
                 return False, "无登录态且无本地浏览器环境"
         return True, ""

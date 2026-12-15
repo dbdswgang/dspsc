@@ -17,6 +17,15 @@ const { chromium } = require('playwright-core');
 const path = require('path');
 
 const CHROME = process.env.CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+// 云端/GitHub Actions 是无显示器的无头环境，无法弹窗登录。
+// 命中时 interactiveLogin 直接返回 false，让降级链快速切到下一后端，
+// 而不是傻等 6 分钟登录超时。本地默认仍可自动弹窗重登。
+const HEADLESS_ONLY = (
+  process.env.SHORTVIDEO_CLOUD === '1'
+  || process.env.CI === 'true'
+  || process.env.GITHUB_ACTIONS === 'true'
+  || process.env.SHORTVIDEO_NO_LOGIN === '1'
+);
 const URLS = {
   hellogen: 'https://hellogen.ai/studio/?tab=premium',
   zai: 'https://image.z.ai/',
@@ -95,6 +104,13 @@ async function checkValid(statePath, backend, timeoutMs = 30000) {
 
 // 弹窗让用户登录，登录后保存登录态
 async function interactiveLogin(statePath, backend, waitSec = 360) {
+  // 云端无显示器：不弹窗、不等待，直接失败让上层降级到下一后端。
+  if (HEADLESS_ONLY) {
+    console.error('[auth] 云端无交互环境，' +
+      (backend === 'hellogen' ? 'HelloGen' : 'image.z.ai') +
+      ' 登录态失效，跳过弹窗登录（改用降级链后续后端）');
+    return false;
+  }
   console.error('[auth] 登录态已失效，自动打开 Chrome，请手动登录 ' +
     (backend === 'hellogen' ? 'HelloGen' : 'image.z.ai') +
     '（最多 ' + Math.round(waitSec / 60) + ' 分钟）...');

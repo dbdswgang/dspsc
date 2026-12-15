@@ -152,18 +152,18 @@ python scripts/gen_background.py "..." --out data/素材/背景/自定义.jpg
 
 | 顺序 | 后端 | 画质 | 环境 | 凭据 |
 |---|---|---|---|---|
-| 1 | HelloGen（Z-Image Turbo） | 最好（宣纸水墨） | 仅本地 | 本机 Chrome 登录态（可自动续期/重登） |
-| 2 | image.z.ai（GLM-Image 网页版） | 好 | 仅本地 | 本机 Chrome 登录态（失效弹窗登录一次） |
+| 1 | HelloGen（Z-Image Turbo） | 最好（宣纸水墨） | 本地+云端 | 登录态（本机文件或云端 Secret，可静默续期） |
+| 2 | image.z.ai（GLM-Image 网页版） | 好 | 本地+云端 | 登录态（本机文件或云端 Secret） |
 | 3 | 智谱 CogView-3-Flash | 一般（实测画面易跑偏） | 本地+云端 | `BIGMODEL_API_KEY`（免费，自动裁水印） |
 | 4 | Cloudflare | 一般（偶有瑕疵） | 本地+云端 | `CLOUDFLARE_*`（免费，最后兜底） |
 
 - 某后端**登录态/密钥失效**会立即熔断，本次运行内后续镜不再重试它；其他错误连续失败 2 次也熔断，避免 26 张图反复等超时。
-- 云端 Actions 没有本地登录态，会自动跳过前两个，走 CogView → Cloudflare。
+- **本地与云端已同步**：两处都按同一优先级链出图。云端通过仓库 Secrets `HELLOGEN_STATE_B64`、`ZAI_STATE_B64` 注入登录态（值为登录态 JSON 的 base64），workflow 自动还原成文件；没配对应 Secret 就自动跳过该后端，走下一个。云端登录态失效不会弹窗（无显示器），直接熔断降级，不卡住。
 - 想改顺序：设 `SHORTVIDEO_IMAGE_CHAIN=hellogen,zai,cogview,cloudflare`（逗号分隔，只写需要的）。
 - 想只用某一个：设 `SHORTVIDEO_IMAGE_BACKEND=hellogen`（或 `zai`/`cogview`/`cloudflare`/`zai-api`），此时不降级。
 - 信息卡「背景来源」会如实写明各后端实际出图张数与熔断情况。
 
-### 可选：换用 HelloGen 水墨风后端（画质更好，仅本地）
+### 可选：换用 HelloGen 水墨风后端（画质更好，本地+云端）
 
 Cloudflare 免费模型画质偏写实、偶有瑕疵。想要更地道的中国水墨风，可切到 HelloGen 的免费 **Z-Image Turbo**（实测：宣纸水墨、主体偏左、右侧留白、无文字，原生 1280×720 16:9，正好匹配分镜模板）。它没有公开 API，本项目用网页自动化复用你的登录态调用（抓包还原其接口，非官方接口）。
 
@@ -176,8 +176,9 @@ Cloudflare 免费模型画质偏写实、偶有瑕疵。想要更地道的中国
 单张测试：`node scripts/hellogen_gen.js "水墨画，金色莲花，右侧留白，无文字" --out _tmp/x.jpg`。
 
 限制（务必了解）：
-- **仅本地可用**：依赖你的登录态 + Chrome，GitHub Actions 云端无法复用（仍走 Cloudflare）。
+- **本地+云端都可用**：本地用 `scripts/.hellogen-state.json`；云端用仓库 Secret `HELLOGEN_STATE_B64`（登录态 JSON 的 base64），workflow 自动还原。两处都按同一优先级链出图。
 - **登录态自动续期**：HelloGen 登录态带长期 `hg_refresh`，出图前 `scripts/auth_guard.js` 会无头打开页面让前端静默换发新 token 并回写登录态，**无需手动重登**；只有 refresh 也过期（或首次使用）才自动弹 Chrome 请你登录一次。手动检查：`node scripts/auth_guard.js hellogen`。
+- **云端续期不会回写 Secret**：云端每次都是全新 runner，无头续期只在本次运行内有效，不会把新 token 写回 Secret。因此云端 Secret 里的 HelloGen 登录态用久了 refresh 过期后会失效并降级——**定期用本地最新登录态更新一次 Secret 即可**（见下方「云端登录态维护」）。
 - **灰色方案**：模拟真人操作网页、依赖对方前端结构，HelloGen 改版/加验证码就可能失效；服务条款禁止"用自动化规避限制"，批量出图有被限流/封号风险，请自行权衡。
 - 免费账号每天有少量额度且会排队；出图失败的单镜仍会回退背景，成片不中断。
 
@@ -186,7 +187,7 @@ Cloudflare 免费模型画质偏写实、偶有瑕疵。想要更地道的中国
 `https://image.z.ai/` 是智谱 GLM-Image 的免费网页版（页面显示每日免费额度，如 4000）。
 本项目支持两种接法：
 
-**A. 网页版（免费额度，仅本地）**
+**A. 网页版（免费额度，本地+云端）**
 
 1. 确保已 `npm install playwright-core`；
 2. 运行 `node scripts/zai_login.js`，在弹出的 Chrome 里**手动登录一次** image.z.ai；
@@ -199,9 +200,22 @@ Cloudflare 免费模型画质偏写实、偶有瑕疵。想要更地道的中国
 
 已抓包确认站内接口：`POST /api/proxy/images/generate`，body `{"prompt":...,"ratio":"16:9","resolution":"1K","rm_label_watermark":true}`，返回 1728×960 图。脚本默认走这个接口（`--api`）；不带 `--api` 则回退为模拟点击。站点返回的 OSS 签名链接常返回 403，脚本会自动改走网站自己的 `_next/image` 图片代理下载（实测可用）。
 
-限制：和 HelloGen 一样依赖登录态 + 本机 Chrome，**GitHub Actions 云端无法复用**；网页改版/加验证码可能失效；免费额度与排队由网站决定，出图失败的单镜回退背景并在信息卡如实标注。
+限制：和 HelloGen 一样依赖登录态 + Chrome；网页改版/加验证码可能失效；免费额度与排队由网站决定，出图失败的单镜回退背景并在信息卡如实标注。
 
-**登录态自动处理**：出图前 `scripts/auth_guard.js` 会检查登录态——有效则直接用；失效则自动弹 Chrome 请你登录一次（image.z.ai 是 Google 账号，带验证码，无法无人值守自动登录），登录成功后自动保存登录态并继续出图，不用手动重跑登录脚本。手动检查：`node scripts/auth_guard.js zai`。
+**登录态自动处理**：出图前 `scripts/auth_guard.js` 会检查登录态——有效则直接用；失效时**本地**自动弹 Chrome 请你登录一次（image.z.ai 是 Google 账号，带验证码，无法无人值守自动登录），登录成功后自动保存登录态并继续出图；**云端**无显示器不会弹窗，直接熔断降级到下一后端。手动检查：`node scripts/auth_guard.js zai`。云端用仓库 Secret `ZAI_STATE_B64`（登录态 JSON 的 base64）注入登录态。
+
+### 云端登录态维护（重要）
+
+两个网页后端的登录态都有时效，云端 Secret 里的登录态失效后不会像本地那样自动弹窗重登（云端无显示器）。维护方法：
+
+1. 本地保持登录态最新：HelloGen 每次出图会自动静默续期；z.ai 失效则手动跑 `node scripts/zai_login.js` 重登一次。
+2. 把本地最新登录态同步到云端 Secret（只同步值，内容不回显）：
+   ```
+   set GH_TOKEN=<你的PAT>
+   python _tmp/upload_state_secrets.py
+   ```
+   脚本会读取本地 `scripts/.hellogen-state.json` 和 `scripts/.zai-state.json`，base64 + 加密后写入仓库 Secrets。
+3. 建议每隔一两周同步一次；某后端在云端失效时，信息卡「背景来源」会写明该后端被熔断，成片不中断。
 
 **B. 官方 API（按量付费，云端也能用）**
 
