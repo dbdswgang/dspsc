@@ -14,7 +14,7 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
-from src import compose, config, content
+from src import compose, config, content, hook, risk_control
 from src.compliance import check_compliance
 from src.visual import render_frames, split_sentences, write_srt
 
@@ -55,15 +55,26 @@ class ShortVideoKit:
         out_dir.mkdir(parents=True, exist_ok=True)
         work.mkdir(parents=True, exist_ok=True)
 
-        # 1) 选题 -> 标题 -> 口播稿
+        # 1) 选题 -> 标题 -> 口播稿 -> 开头钩子 -> 风控改写
         topic = topic or content.pick_topic()
         title = content.make_title(topic)
-        script = content.make_script(topic)
+        raw_script = content.make_script(topic)
+        script, hook_text, hook_source = hook.attach(topic, raw_script)
+        script, risk_report = risk_control.apply(
+            script, topic, hook_text, account=config.ACCOUNT
+        )
         (out_dir / "口播稿.txt").write_text(script, encoding="utf-8")
+        (out_dir / "风控报告.md").write_text(
+            risk_control.format_report_md(risk_report, ts), encoding="utf-8"
+        )
         print(f"[1/6] 选题完成：{topic}")
         print(f"      标题：{title}")
+        print(f"      钩子：{hook_text}（{hook_source}）")
+        print(f"      风控：限定前缀 {len(risk_report.get('限定前缀', []))} 处 / "
+              f"敏感弱化 {len(risk_report.get('敏感词弱化', []))} 处 / "
+              f"禁用词 {len(risk_report.get('禁用词替换', []))} 处")
 
-        # 2) 合规检查
+        # 2) 合规检查（对风控改写后的文案复核）
         passed, issues = self.check_compliance(script)
         if not passed:
             print(f"[2/6] 合规检查未通过：{issues}")
@@ -83,7 +94,7 @@ class ShortVideoKit:
 
         # 4) 画面 + 字幕烧录
         sentences = split_sentences(script)
-        frames = render_frames(title, sentences, work / "frames")
+        frames = render_frames(title, sentences, work / "frames", account=config.ACCOUNT)
         duration = compose.probe_duration(wav)
         per = duration / max(len(sentences), 1)
         write_srt(sentences, [per] * len(sentences), out_dir / "字幕.srt")
@@ -102,12 +113,17 @@ class ShortVideoKit:
         cards = {
             "选题": topic,
             "标题": title,
+            "开头钩子": hook_text,
+            "钩子来源": hook_source,
             "口播稿字数": len(script.replace("\n", "")),
             "视频时长秒": round(real_duration, 2),
             "成片相对路径": str(video.relative_to(self.base)).replace("\\", "/"),
             "字幕文件": "字幕.srt",
             "配音引擎": engine,
+            "账号名": config.ACCOUNT,
             "合规检查": {"通过": passed, "提示": issues},
+            "风控报告": risk_report,
+            "风控报告文件": "风控报告.md",
             "发布时间建议": "人工审核后，在平台官方『定时发布』入口手动设置",
             "话题标签建议": [topic, "科普", "传统文化"],
             "生成时间": ts,

@@ -61,7 +61,7 @@ def _wrap(draw: ImageDraw.ImageDraw, text: str, font, max_width: int) -> list[st
 
 
 def render_frames(
-    title: str, sentences: list[str], out_dir: Path
+    title: str, sentences: list[str], out_dir: Path, account: str = ""
 ) -> list[Path]:
     """每个分句渲染一张竖屏 PNG，字幕烧录在画面上。返回图片路径列表。"""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -81,6 +81,12 @@ def render_frames(
         for line in title_lines:
             draw.text((60, y), line, font=title_font, fill=(255, 224, 130))
             y += 82
+
+        # 账号角标（身份强化·开篇画面层）：仅在首帧显示
+        if account and idx == 0:
+            acc_font = _font(40, bold=True)
+            draw.text((60, 70), account, font=acc_font, fill=(150, 200, 255))
+            draw.text((60, 112), "专注民俗科普", font=_font(28), fill=(180, 190, 215))
 
         # 中部装饰线
         divider_y = y + 40

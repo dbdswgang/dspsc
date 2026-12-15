@@ -18,6 +18,9 @@ TOPICS_MD = DATA / "选题库.md"
 SCRIPTS_MD = DATA / "口播稿库.md"
 TEMPLATES_JSON = DATA / "templates.json"
 
+# 账号名：默认「三生静心」，可用环境变量 SHORTVIDEO_ACCOUNT 覆盖
+ACCOUNT = os.environ.get("SHORTVIDEO_ACCOUNT", "三生静心")
+
 # 竖屏 9:16 参数
 VIDEO_WIDTH = 1080
 VIDEO_HEIGHT = 1920
