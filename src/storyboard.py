@@ -292,6 +292,8 @@ FATAL_HINTS = (
     "invalid access token", "http 401", "http 403", "code\":401", "code\":403",
     "api key", "缺少 bigmodel", "缺少 zai_api_key", "额度不足",
     "insufficient", "quota", "auth_fail", "等待登录超时",
+    # 网页后端自身崩了（Chrome 页面崩溃），重试无意义，立即熔断
+    "page crashed", "target closed", "browser has been closed",
 )
 # 「登录态」相关：必须与失效语义同时出现才算致命（排除「登录态有效」这类成功日志）
 LOGIN_FAIL_HINTS = ("缺少", "失效", "过期", "未找到", "请先运行", "重新登录", "无效")
