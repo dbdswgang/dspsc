@@ -83,6 +83,7 @@ jobs:
           LLM_API_ENDPOINT: ${{ secrets.LLM_API_ENDPOINT }}
           LLM_MODEL: ${{ secrets.LLM_MODEL }}
           TTS_ENGINE: edge
+          TTS_VOICE: zh-CN-YunyangNeural
           SHORTVIDEO_TOPIC: ${{ github.event.inputs.topic }}
           SHORTVIDEO_FONT: /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
           SHORTVIDEO_FONT_BOLD: /usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc

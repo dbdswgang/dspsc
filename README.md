@@ -240,7 +240,7 @@ CogView-3-Flash 是官方常驻免费模型，按次计费为 0，无需信用�
 - （仅 HelloGen / image.z.ai 网页后端需要）Node.js + `npm install playwright-core` + 本机 Chrome
 - 环境变量（可选，均非必需）：
   - `LLM_API_KEY` / `LLM_API_ENDPOINT` / `LLM_MODEL`：大模型写稿，不配用内置模板
-  - `TTS_ENGINE=edge` + `TTS_VOICE`：使用 edge-tts 在线配音；默认离线 pyttsx3
+  - `TTS_ENGINE=edge` + `TTS_VOICE`：使用 edge-tts 在线配音；默认离线 pyttsx3。在线配音默认男声「云扬」(`zh-CN-YunyangNeural`)，可用 `TTS_VOICE` 覆盖（如 `zh-CN-YunxiNeural` 云希、`zh-CN-YunjianNeural` 云健）
   - `SHORTVIDEO_FONT_SEAL`：美人篆字体文件路径（否则自动扫描 data/字体/）
   - `SHORTVIDEO_ASPECT`：`16:9`（默认）或 `9:16`
   - `SHORTVIDEO_IMAGE_BACKEND`：`auto`（默认，优先级链 HelloGen→image.z.ai→智谱→Cloudflare）/ `hellogen` / `zai`（网页免费）/ `zai-api`（官方付费）/ `cogview`（智谱免费，自动裁水印）/ `cloudflare`（单独指定则不降级）

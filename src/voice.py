@@ -128,7 +128,7 @@ def _synth_edge(text: str, out_mp3: Path) -> str:
     except ImportError as exc:
         raise TTSError("TTS_ENGINE=edge 需要：python -m pip install edge-tts") from exc
 
-    voice = os.environ.get("TTS_VOICE", "zh-CN-XiaoxiaoNeural")
+    voice = os.environ.get("TTS_VOICE", "zh-CN-YunyangNeural")  # 云扬（男声·新闻播报）
 
     async def _run() -> None:
         communicate = edge_tts.Communicate(text, voice)

@@ -51,7 +51,8 @@ $ffprobe = Find-Bin "ffprobe"
 $lines = @(
     "@echo off",
     "set PYTHON_BIN=$py",
-    "set TTS_ENGINE=edge"
+    "set TTS_ENGINE=edge",
+    "set TTS_VOICE=zh-CN-YunyangNeural"
 )
 if ($ffmpeg) { $lines += "set FFMPEG_BIN=$ffmpeg" }
 if ($ffprobe) { $lines += "set FFPROBE_BIN=$ffprobe" }
