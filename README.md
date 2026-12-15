@@ -216,6 +216,7 @@ Cloudflare 免费模型画质偏写实、偶有瑕疵。想要更地道的中国
    ```
    脚本会读取本地 `scripts/.hellogen-state.json` 和 `scripts/.zai-state.json`，base64 + 加密后写入仓库 Secrets。
 3. 建议每隔一两周同步一次；某后端在云端失效时，信息卡「背景来源」会写明该后端被熔断，成片不中断。
+4. **失效判断**：日志出现 `Invalid access token` / `HTTP 401`（z.ai）说明登录态已过期，必须本地重登该站再同步 Secret；出现 `Page crashed` / 出图超时（HelloGen）多为站点或网络波动，重跑一次即可。当前实测（2026-12-15）：z.ai 登录态的 API token 已过期需重登；HelloGen 偶发页面崩溃。两者失效时会自动降级到智谱/Cloudflare，云端出片不中断，只是画质暂时回退。
 
 **B. 官方 API（按量付费，云端也能用）**
 
