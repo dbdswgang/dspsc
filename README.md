@@ -163,15 +163,45 @@ Cloudflare 免费模型画质偏写实、偶有瑕疵。想要更地道的中国
 - **灰色方案**：模拟真人操作网页、依赖对方前端结构，HelloGen 改版/加验证码就可能失效；服务条款禁止"用自动化规避限制"，批量出图有被限流/封号风险，请自行权衡。
 - 免费账号每天有少量额度且会排队；出图失败的单镜仍会回退背景，成片不中断。
 
+### 可选：image.z.ai（GLM-Image）网页后端 / 官方 API
+
+`https://image.z.ai/` 是智谱 GLM-Image 的免费网页版（页面显示每日免费额度，如 4000）。
+本项目支持两种接法：
+
+**A. 网页版（免费额度，仅本地）**
+
+1. 确保已 `npm install playwright-core`；
+2. 运行 `node scripts/zai_login.js`，在弹出的 Chrome 里**手动登录一次** image.z.ai；
+   登录态存到 `scripts/.zai-state.json`（已 gitignore，绝不入库）。脚本还会打印页面按钮/输入框和网络接口，便于排查；
+3. 出片时设 `SHORTVIDEO_IMAGE_BACKEND=zai`（`zai-web` 也接受）：
+   ```
+   SHORTVIDEO_IMAGE_BACKEND=zai python3 run_daily.py "出马民俗"
+   ```
+4. 单张测试：`node scripts/zai_gen.js "水墨画，金色莲花，右侧留白，无文字" --out _tmp/zai_test.jpg`。
+
+限制：和 HelloGen 一样依赖登录态 + 本机 Chrome，**GitHub Actions 云端无法复用**；网页改版/加验证码可能失效；免费额度与排队由网站决定，出图失败的单镜回退背景并在信息卡如实标注。
+
+**B. 官方 API（按量付费，云端也能用）**
+
+GLM-Image 官方定价 **$0.015/张**，endpoint `https://api.z.ai/api/paas/v4/images/generations`，模型 `glm-image`，16:9 推荐尺寸 `1728x960`。
+
+1. 在 Z.AI 开放平台创建 API Key，只放进环境变量 `ZAI_API_KEY`，不要写进代码或对话；
+2. 本地：`SHORTVIDEO_IMAGE_BACKEND=zai-api ZAI_API_KEY=你的密钥 python3 run_daily.py "选题"`；
+3. 云端：仓库 Secrets 里加 `ZAI_API_KEY`，仓库 Variables 里加 `SHORTVIDEO_IMAGE_BACKEND=zai-api`（不设则默认 Cloudflare），`daily.yml` 已把两者传入流程。
+
+两种后端与 Cloudflare/HelloGen 一样，只影响分镜配图来源，不改变字幕/画幅/合规流程。
+
 ## 依赖
 
 - Python 3.11、ffmpeg/ffprobe、**美人篆字体文件**（`data/字体/`，用户自备）
-- （仅 HelloGen 后端需要）Node.js + `npm install playwright-core` + 本机 Chrome
+- （仅 HelloGen / image.z.ai 网页后端需要）Node.js + `npm install playwright-core` + 本机 Chrome
 - 环境变量（可选，均非必需）：
   - `LLM_API_KEY` / `LLM_API_ENDPOINT` / `LLM_MODEL`：大模型写稿，不配用内置模板
   - `TTS_ENGINE=edge` + `TTS_VOICE`：使用 edge-tts 在线配音；默认离线 pyttsx3
   - `SHORTVIDEO_FONT_SEAL`：美人篆字体文件路径（否则自动扫描 data/字体/）
   - `SHORTVIDEO_ASPECT`：`16:9`（默认）或 `9:16`
+  - `SHORTVIDEO_IMAGE_BACKEND`：`cloudflare`（默认）/ `hellogen` / `zai`（网页免费）/ `zai-api`（官方付费）
+  - `ZAI_API_KEY`：官方 GLM-Image API 密钥（仅 `zai-api` 后端需要，付费；只放环境变量/Secrets）
   - `FFMPEG_BIN` / `FFPROBE_BIN`：自定义 ffmpeg 可执行文件路径
   - `PYTHON_BIN`：手动指定 python.exe 完整路径（bat 脚本用，跳过 Store 占位程序）
 

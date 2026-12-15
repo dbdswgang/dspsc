@@ -13,16 +13,22 @@
   - cloudflare（默认）：复用 scripts/gen_background.py，免费 API、云端可用、稳定。
   - hellogen：网页自动化调用 HelloGen 免费 Z-Image Turbo（水墨画质更好），
     需先运行 node scripts/hellogen_login.js 登录一次，且仅本地可用（依赖登录态+Chrome）。
+  - zai / zai-web：网页自动化调用 image.z.ai 免费 GLM-Image，
+    需先运行 node scripts/zai_login.js 登录一次，且仅本地可用。
+  - zai-api：官方 Z.AI GLM-Image API（按量付费，$0.015/张），密钥从 ZAI_API_KEY
+    环境变量读取，云端 Actions 也能用；出图尺寸 1728x960（16:9）。
 凭据缺失或出图失败时该镜返回 None，渲染回退到关键词背景，并在日志/信息卡
 如实标注，不伪造。
 """
 from __future__ import annotations
 
+import base64
 import importlib.util
 import json
 import os
 import re
 import subprocess
+import urllib.request
 from pathlib import Path
 
 from . import config
@@ -235,8 +241,11 @@ def storyboard_enabled() -> bool:
 
 
 def image_backend() -> str:
-    """生图后端：cloudflare（默认）或 hellogen（网页自动化，仅本地）。"""
-    return os.environ.get("SHORTVIDEO_IMAGE_BACKEND", "cloudflare").strip().lower()
+    """生图后端：cloudflare（默认）/ hellogen / zai(web) / zai-api。"""
+    backend = os.environ.get("SHORTVIDEO_IMAGE_BACKEND", "cloudflare").strip().lower()
+    if backend == "zai-web":
+        return "zai"
+    return backend
 
 
 def _gen_with_hellogen(prompt: str, out: Path, timeout: int = 150) -> None:
@@ -254,6 +263,51 @@ def _gen_with_hellogen(prompt: str, out: Path, timeout: int = 150) -> None:
         raise RuntimeError(f"HelloGen 出图失败：{(proc.stderr or proc.stdout).strip()[:300]}")
 
 
+def _gen_with_zai_web(prompt: str, out: Path, timeout: int = 150) -> None:
+    """调用 image.z.ai 网页自动化脚本生成一张图（同步阻塞，仅本地）。"""
+    script = config.BASE / "scripts" / "zai_gen.js"
+    if not script.exists():
+        raise RuntimeError(f"找不到生图脚本：{script}")
+    state = config.BASE / "scripts" / ".zai-state.json"
+    if not state.exists():
+        raise RuntimeError("缺少 image.z.ai 登录态，请先运行：node scripts/zai_login.js")
+    cmd = ["node", str(script), prompt, "--out", str(out), "--aspect", "16:9", "--timeout", str(timeout)]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 60)
+    if proc.returncode != 0 or '"ok":true' not in proc.stdout.replace(" ", ""):
+        raise RuntimeError(f"image.z.ai 出图失败：{(proc.stderr or proc.stdout).strip()[:300]}")
+
+
+def _gen_with_zai_api(prompt: str, out: Path, timeout: int = 120) -> None:
+    """调用 Z.AI 官方 GLM-Image API（按量付费），密钥只读环境变量 ZAI_API_KEY。"""
+    key = os.environ.get("ZAI_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError("缺少 ZAI_API_KEY（官方 GLM-Image API 密钥，按量付费）")
+    # 官方推荐 16:9 尺寸：1728x960，宽高均在 512-2048 且为 32 的倍数
+    payload = json.dumps({
+        "model": "glm-image",
+        "prompt": prompt,
+        "size": "1728x960",
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        "https://api.z.ai/api/paas/v4/images/generations",
+        data=payload,
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    item = (data.get("data") or [{}])[0]
+    img_bytes = None
+    if item.get("b64_json"):
+        img_bytes = base64.b64decode(item["b64_json"])
+    elif item.get("url"):
+        with urllib.request.urlopen(item["url"], timeout=timeout) as resp:
+            img_bytes = resp.read()
+    if not img_bytes or len(img_bytes) < 1000:
+        raise RuntimeError("Z.AI 返回内容不含可用图片")
+    out.write_bytes(img_bytes)
+
+
 def generate_images(
     shots: list[dict], out_dir: Path, steps: int = 4
 ) -> tuple[list[Path | None], str]:
@@ -268,7 +322,8 @@ def generate_images(
         return results, "未启用分镜配图"
 
     backend = image_backend()
-    gen = _gen_module() if backend != "hellogen" else None
+    local_web = backend in ("hellogen", "zai")
+    gen = None if local_web else _gen_module()
     ok = 0
     for shot in shots:
         out = out_dir / f"shot_{shot['编号']}.jpg"
@@ -276,6 +331,12 @@ def generate_images(
             if backend == "hellogen":
                 # HelloGen 脚本直接输出 1280x720 的 16:9 图
                 _gen_with_hellogen(shot["文生图提示词"], out)
+            elif backend == "zai":
+                # image.z.ai 网页版：脚本按 16:9 出图
+                _gen_with_zai_web(shot["文生图提示词"], out)
+            elif backend == "zai-api":
+                # Z.AI 官方 API：1728x960 本身就是 16:9
+                _gen_with_zai_api(shot["文生图提示词"], out)
             else:
                 jpeg = gen.generate(shot["文生图提示词"], steps)
                 gen.to_16_9(jpeg, out)
@@ -283,6 +344,11 @@ def generate_images(
             ok += 1
         except Exception as exc:  # 单镜失败不影响其余镜，但如实记录
             print(f"[warn] 分镜 {shot['编号']} 配图失败（后端 {backend}），回退背景：{exc}")
-    backend_label = "HelloGen水墨风" if backend == "hellogen" else "Cloudflare"
+    labels = {
+        "hellogen": "HelloGen水墨风",
+        "zai": "image.z.ai GLM-Image",
+        "zai-api": "Z.AI GLM-Image API",
+    }
+    backend_label = labels.get(backend, "Cloudflare")
     source = f"分镜配图 {ok}/{len(shots)} 张（{backend_label}，按编号顺序）"
     return results, source

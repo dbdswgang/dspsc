@@ -77,6 +77,10 @@ jobs:
           # 逐句分镜配图（Cloudflare 免费文生图）；未配置则自动回退关键词背景，不出错
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          # 可选：官方 Z.AI GLM-Image API（按量付费）；配了密钥并把
+          # SHORTVIDEO_IMAGE_BACKEND 设为 zai-api 时云端走此后端
+          ZAI_API_KEY: ${{ secrets.ZAI_API_KEY }}
+          SHORTVIDEO_IMAGE_BACKEND: ${{ vars.SHORTVIDEO_IMAGE_BACKEND || 'cloudflare' }}
           LANG: C.UTF-8
           LC_ALL: C.UTF-8
           PYTHONIOENCODING: utf-8

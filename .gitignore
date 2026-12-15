@@ -21,7 +21,10 @@ _scheduled_run.bat
 Thumbs.db
 # WorkBuddy 本地展示图片时生成的缓存标记
 *.miora
-# Node 依赖与 HelloGen 登录态（含凭据，绝不入库）
+# Node 依赖与网页生图登录态（含凭据，绝不入库）
 node_modules/
 package-lock.json
 scripts/.hellogen-state.json
+scripts/.zai-state.json
+# 临时分析文件
+_tmp/
