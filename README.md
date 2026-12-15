@@ -124,6 +124,10 @@ python scripts/gen_background.py "..." --out data/素材/背景/自定义.jpg
 2. 仓库 Settings → Secrets and variables → Actions，新增 Secret：`CLOUDFLARE_ACCOUNT_ID`、`CLOUDFLARE_API_TOKEN`；
 3. Actions 页选「文生图生成背景素材」→ Run workflow，填画面描述和主题即可；每天还自动跑一次生成通用背景。
 
+- **中文画面描述可正常使用**：脚本从 GitHub 的 UTF-8 event 数据读取输入，不经过 shell（否则中文会变成 `?` 导致出图错误）。
+- Token 填 Secret 时注意以 `cfut_` 开头、完整复制，别把页面标签 `token` 一起粘进去（否则会以 `tokencfu` 开头导致 401）；workflow 已加格式校验，填错会明确报错。
+- 云端生成的文件名用纯 ASCII（`bg_<运行序号>.jpg`），避开中文文件名在 Windows/Artifact 上的路径问题；生成后可自行改成语义化中文名。
+
 生成的图自动裁剪成 16:9，存进 `data/素材/背景/`，下次出片就会被自动匹配使用。密钥只在 Secrets 里，不进代码、不进对话。
 
 > 提示：免费模型画质有涂抹感，若追求精细可用你免费网站的高质量素材；AI 生成图在国内发布需按《人工智能生成合成内容标识办法》做相应标识。
