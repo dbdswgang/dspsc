@@ -11,8 +11,10 @@
 
 | 场景 | 方式 |
 | --- | --- |
-| 本地手动 | `python3.11 run_daily.py` 或双击 `scripts/run_daily.bat` |
+| 本地手动 | 双击 `scripts/run_daily.bat`（自动检测 Python），或命令行 `python run_daily.py` |
 | 本地自动 | 管理员运行 `powershell -ExecutionPolicy Bypass -File scripts/setup_windows_task.ps1`（每天 08:00） |
+
+`run_daily.bat` 自动检测顺序：`PYTHON_BIN` 环境变量 → `python3.11` → `python3` → `python`，会跳过 Microsoft Store 占位程序。若系统里 `python` 是 Store 占位符，可设 `PYTHON_BIN=C:\路径\python.exe` 直接指定。
 | 手机手动 / 云端自动 | GitHub Actions：Actions 页点 `Run workflow` 手动触发；定时 `0 0 * * *` UTC = 北京 08:00 |
 
 云端产物在 Actions 运行的 Artifacts 里下载：`成片-<run号>`。换手机不影响，登录同一 GitHub 账号即可。
@@ -25,6 +27,7 @@
   - `TTS_ENGINE=edge` + `TTS_VOICE`：使用 edge-tts 在线配音；默认离线 pyttsx3
   - `SHORTVIDEO_FONT` / `SHORTVIDEO_FONT_BOLD`：自定义中文字体路径
   - `FFMPEG_BIN` / `FFPROBE_BIN`：自定义 ffmpeg 可执行文件路径
+  - `PYTHON_BIN`：手动指定 python.exe 完整路径（bat 脚本用，跳过 Store 占位程序）
 
 ## 合规说明
 
