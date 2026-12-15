@@ -214,3 +214,69 @@ def to_topic_pool(data: dict | None = None) -> list[str]:
             if t not in out:
                 out.append(t)
     return out
+
+
+def load_saved_tiers() -> dict | None:
+    """读取已保存的 data/选题词三梯队.md，还原成 {梯队名: [主题词]}。"""
+    path = config.DATA / "选题词三梯队.md"
+    if not path.exists():
+        return None
+    text = path.read_text(encoding="utf-8")
+    current: str | None = None
+    data: dict[str, list[str]] = {}
+    for line in text.splitlines():
+        m = re.match(r"^##\s+(.+?)\s*$", line)
+        if m:
+            name = m.group(1).strip()
+            if name in [t["name"] for t in TIERS]:
+                current = name
+                data.setdefault(current, [])
+            else:
+                current = None
+            continue
+        if current:
+            m = re.match(r"^\s*\d+[.)]\s*(.+?)\s*$", line)
+            if m and not is_excluded(m.group(1)):
+                data[current].append(m.group(1).strip())
+    return data or None
+
+
+def interleaved_pool(data: dict | None = None) -> list[str]:
+    """按梯队1→2→3循环穿插，返回一个混合队列。
+
+    例：t1[0],t2[0],t3[0],t1[1],t2[1],t3[1]...
+    这样相邻几天分布在不同流量属性的梯队，不会连续打底或连续冲爆款。
+    """
+    data = data or load_saved_tiers() or generate()
+    columns = [data.get(t["name"], []) for t in TIERS]
+    out: list[str] = []
+    seen: set[str] = set()
+    max_len = max((len(c) for c in columns), default=0)
+    for i in range(max_len):
+        for col in columns:
+            if i < len(col):
+                t = col[i]
+                if t not in seen:
+                    seen.add(t)
+                    out.append(t)
+    return out
+
+
+def pick_interleaved(day_ordinal: int) -> tuple[str, str] | None:
+    """按日期从穿插队列里取一个选题。
+
+    返回 (选题, 梯队名)；文件不存在或无主题词时返回 None。
+    """
+    data = load_saved_tiers()
+    if not data:
+        return None
+    pool = interleaved_pool(data)
+    if not pool:
+        return None
+    topic = pool[day_ordinal % len(pool)]
+    tier_name = ""
+    for t in TIERS:
+        if topic in data.get(t["name"], []):
+            tier_name = t["name"]
+            break
+    return topic, tier_name

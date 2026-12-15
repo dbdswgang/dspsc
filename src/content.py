@@ -61,9 +61,25 @@ def load_topics() -> list[str]:
 
 
 def pick_topic(day: date | None = None) -> str:
-    """按日期稳定地选一个选题，避免每天随机导致难以复核。"""
-    topics = load_topics()
+    """按日期稳定地选一个选题，避免每天随机导致难以复核。
+
+    优先用「选题词三梯队」穿插选择（梯队1→2→3 轮换，流量属性交替）；
+    三梯队文件不存在时回退到选题库.md。可用环境变量
+    SHORTVIDEO_TOPIC_SOURCE=tiers|library 强制指定来源。
+    """
+    from . import topic_miner
+
     day = day or date.today()
+    source = os.environ.get("SHORTVIDEO_TOPIC_SOURCE", "").strip()
+
+    if source != "library":
+        picked = topic_miner.pick_interleaved(day.toordinal())
+        if picked:
+            topic, tier_name = picked
+            print(f"      选题来源：三梯队穿插（{tier_name}）")
+            return topic
+
+    topics = load_topics()
     return topics[day.toordinal() % len(topics)]
 
 
