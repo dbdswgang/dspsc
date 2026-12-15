@@ -39,6 +39,15 @@
 - `成片/待审核/<时间戳>/`：`video.mp4`、`发布信息卡.json`、`字幕.srt`、`口播稿.txt`、`配音.wav`
 - `data/选题库.md`、`data/口播稿库.md`：可自行维护内容源
 
+## 多端接入（WorkBuddy / 豆包）
+
+豆包与 WorkBuddy 的电脑/手机端都是 AI 对话客户端，通过统一的 GitHub Actions 触发器出片：
+- 统一触发器：`scripts/trigger.py`（本地包装 `trigger.bat` / `trigger.sh`）
+- 凭证：GitHub PAT 只放环境变量 `GH_TOKEN`，不写进代码/提交
+- 各端详细步骤见 `多端接入指南.md`；豆包电脑端接入包见 `integrations/doubao/`
+
+触发一次：先设 `GH_TOKEN`，再 `python scripts/trigger.py "选题"`（选题可省略）。
+
 ## Python API
 
 ```python

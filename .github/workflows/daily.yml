@@ -7,6 +7,11 @@ on:
   schedule:
     - cron: "0 0 * * *"
   workflow_dispatch:
+    inputs:
+      topic:
+        description: "选题（留空则按日期自动选择）"
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -50,6 +55,7 @@ jobs:
           LLM_API_ENDPOINT: ${{ secrets.LLM_API_ENDPOINT }}
           LLM_MODEL: ${{ secrets.LLM_MODEL }}
           TTS_ENGINE: edge
+          SHORTVIDEO_TOPIC: ${{ github.event.inputs.topic }}
           SHORTVIDEO_FONT: /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
           SHORTVIDEO_FONT_BOLD: /usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc
         run: bash scripts/run_daily.sh

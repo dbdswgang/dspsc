@@ -1,0 +1,24 @@
+{
+  "name": "shortvideo",
+  "description": "触发玄学科普短视频云端生成（选题可选）",
+  "commands": {
+    "trigger": {
+      "windows": "scripts/trigger.bat {{topic}}",
+      "linux": "bash scripts/trigger.sh {{topic}}",
+      "darwin": "bash scripts/trigger.sh {{topic}}",
+      "parameters": {
+        "topic": {
+          "type": "string",
+          "description": "选题，留空则按日期自动选择",
+          "required": false
+        }
+      }
+    }
+  },
+  "env": {
+    "GH_TOKEN": {
+      "description": "GitHub Personal Access Token（需 repo 权限），在豆包连接器环境变量里填写，不要写死在本文件",
+      "required": true
+    }
+  }
+}
