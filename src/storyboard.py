@@ -1,0 +1,258 @@
+"""逐句分镜提示词生成 + 按分镜顺序配图。
+
+来源：用户提供的《出马玄学口播稿·逐句分镜·水墨风·16:9 横屏通用模板》。
+把口播稿的每个「字幕帧文本」转成一个分镜（编号/情绪/景别/象征物/提示词），
+再按编号顺序生成 16:9 水墨风配图。
+
+关键设计——顺序对齐：
+    分镜[i]  <-  字幕帧[i]  <-  画面帧[i]  <-  视频片段[i]
+分镜直接由 kit 里的 frame_texts 生成（与字幕完全同源），配图文件名带序号，
+渲染时按 index 取图，因此合成不会错位。
+
+配图调用 Cloudflare 免费文生图（复用 scripts/gen_background.py），不额外花积分。
+凭据缺失或出图失败时该镜返回 None，渲染回退到关键词背景，并在日志/信息卡
+如实标注，不伪造。
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import re
+from pathlib import Path
+
+from . import config
+
+# ---------- 固定基底词 / 负面词（来自用户模板，原样保留） ----------
+BASE_STYLE = (
+    "中国水墨画，宣纸质感，写意笔触，墨色浓淡自然，淡彩点缀，"
+    "大面积留白，东方民俗意境，安静、神秘、克制、有故事感，"
+    "细节丰富，不出现具体神像和文字"
+)
+NEGATIVE = (
+    "文字、水印、logo、真实神像、佛像、仙家真身、恐怖鬼脸、血腥、"
+    "仪式感过强、畸形手指、多余肢体、脸部模糊、低清晰度、杂乱背景、"
+    "过多人物、竖屏、9:16、比例错误、黑边、裁切主体、摄影感、写实照片、"
+    "3D渲染、CG、油画、厚涂、水彩过度鲜艳、霓虹、高饱和、塑料质感、"
+    "现代建筑、西式元素、赛博朋克"
+)
+
+# ---------- 情绪词库（来自用户模板） ----------
+EMOTIONS = [
+    "警示", "心疼", "克制", "释然", "迷茫", "焦虑", "窘迫", "心虚",
+    "愧疚", "后悔", "无力", "紧张", "压迫", "孤立", "空落", "警觉",
+    "点醒", "安抚", "理性", "希望", "安定", "陪伴", "共鸣", "自省",
+    "看穿", "拒绝", "守住", "行动",
+]
+
+# 象征物规则：(命中词, 核心象征物, 场景, 主情绪, 辅助情绪, 光线, 色彩)
+# 只用象征物/空镜，不出现神像、真身、恐怖、血腥（符合用户模板的水墨安全替代）。
+RULES: list[tuple[tuple[str, ...], str, str, str, list[str], str, str]] = [
+    (("钱", "花", "高价", "报价", "转账", "收费", "破财", "铜钱", "算盘"),
+     "空木匣与散落铜钱", "旧木桌边", "警示", ["心疼", "克制"],
+     "暖黄烛光", "墨色浓淡、淡赭、暗红点缀"),
+    (("香火", "堂口", "供奉", "香炉", "红烛", "保家仙", "跳神"),
+     "旧铜香炉一缕青烟", "半掩木门的老堂屋", "神秘", ["克制", "敬畏"],
+     "残灯微光", "墨色浓淡、暗红点缀"),
+    (("仙家", "师傅", "弟子", "真身", "胡黄白柳"),
+     "无字旧木牌的模糊剪影", "山门云雾里", "克制", ["警觉", "神秘"],
+     "雾中微光", "墨色浓淡、淡青"),
+    (("路", "岔", "走", "选择", "门槛", "山门", "窄"),
+     "雾中石阶与岔路", "雨夜山路", "迷茫", ["警觉", "孤立"],
+     "雾中微光", "墨色浓淡、淡青"),
+    (("家", "日子", "屋檐", "凉茶", "老窗", "炊烟", "过日子", "踏实"),
+     "老村屋与半掩木门", "安静家院", "安定", ["陪伴", "安抚"],
+     "冷暖对比光", "墨色浓淡、淡赭"),
+    (("怕", "吓", "恐慌", "担心", "摊上大事", "出事", "灾"),
+     "门槛内外的冷暖光", "深夜屋门", "压迫", ["紧张", "焦虑"],
+     "冷月微光", "冷蓝加暗红点缀"),
+    (("镜", "边界", "清醒", "看穿", "误会", "真相"),
+     "旧铜镜里的模糊暗影", "老窗月光下", "自省", ["点醒", "理性"],
+     "冷月微光", "墨色浓淡、淡青"),
+    (("骗", "套路", "吓唬", "夸大", "敛财", "生意", "谎"),
+     "一只将熄的灯笼", "雨夜旧檐下", "看穿", ["警示", "拒绝"],
+     "残灯微光", "墨色浓淡、暗红点缀"),
+    (("心性", "修", "因果", "福报", "积德", "行善", "正信", "放下", "执念"),
+     "案上一盏小灯", "老屋窗边", "释然", ["安定", "希望"],
+     "晨光穿雾", "墨色浓淡、淡青、淡赭"),
+    (("节气", "冬至", "立冬", "自然", "农时", "观星", "四季", "规律", "古人"),
+     "枯树新芽与远山", "晨雾山野", "希望", ["释然", "安定"],
+     "晨光穿雾", "墨色浓淡、淡青"),
+    (("最后", "结尾", "总结", "关注", "下期", "科普"),
+     "山巅背影与云海日出", "山巅石阶", "释然", ["希望", "安定"],
+     "晨光穿雾", "墨色浓淡、淡青、淡赭"),
+]
+
+DEFAULT_RULE = (
+    "案上一盏小灯与旧木桌", "老屋静室", "克制", ["自省", "共鸣"],
+    "暖黄烛光", "墨色浓淡",
+)
+
+# 景别循环：特写→中景→远景空镜→特写……每 3-5 镜插一个空镜做呼吸
+SHOT_SIZES = ["特写", "中景", "远景空镜", "特写", "中景", "空镜"]
+
+# 情绪 -> 运镜（水墨风克制：固定/缓推/缓拉/横移为主）
+CAMERA_BY_EMOTION = {
+    "警示": "缓慢推近", "压迫": "缓慢推近", "紧张": "轻微手持晃动",
+    "焦虑": "缓慢推近", "警觉": "变焦", "看穿": "变焦",
+    "释然": "缓慢拉远", "安定": "缓慢拉远", "希望": "缓慢拉远",
+    "心疼": "缓慢推近", "迷茫": "横移", "孤立": "缓慢拉远",
+    "自省": "环绕", "神秘": "空镜缓移", "克制": "固定镜头",
+}
+CAMERA_SPEED = {
+    "缓慢推近": "极慢", "缓慢拉远": "平稳", "横移": "缓慢",
+    "空镜缓移": "极慢", "环绕": "缓慢", "变焦": "轻微",
+    "固定镜头": "平稳", "轻微手持晃动": "轻微", "升降": "缓慢",
+}
+
+
+def _rule_for(text: str) -> tuple[str, str, str, list[str], str, str]:
+    """按文案命中词选象征物/场景/情绪/光线/色彩。"""
+    for words, symbol, scene, emo, extras, light, color in RULES:
+        if any(w in text for w in words):
+            return symbol, scene, emo, extras, light, color
+    return DEFAULT_RULE
+
+
+def _camera_for(emotion: str, shot_size: str, idx: int, prev: str) -> str:
+    """选运镜：情绪优先；空镜用空镜缓移；同景别连续时避免重复运镜。"""
+    if "空镜" in shot_size:
+        base = "空镜缓移"
+    else:
+        base = CAMERA_BY_EMOTION.get(emotion, "固定镜头")
+    if base == prev and idx % 2 == 1:
+        for alt in ("横移", "缓慢推近", "缓慢拉远", "固定镜头"):
+            if alt != prev:
+                return alt
+    return base
+
+
+def build_shots(
+    frame_texts: list[str], topic: str = "", title: str = ""
+) -> list[dict]:
+    """把每个字幕帧转成一个分镜（严格按输入顺序，数量一一对应）。"""
+    shots: list[dict] = []
+    prev_camera = ""
+    for idx, text in enumerate(frame_texts):
+        clean = re.sub(r"[。！？!?\n]+$", "", text).strip()
+        symbol, scene, emotion, extras, light, color = _rule_for(clean)
+        shot_size = SHOT_SIZES[idx % len(SHOT_SIZES)]
+        camera = _camera_for(emotion, shot_size, idx, prev_camera)
+        prev_camera = camera
+        speed = CAMERA_SPEED.get(camera, "缓慢")
+        # 大标题/角标在左上，字幕主体偏左，故默认右侧留白
+        whitespace = "画面右侧留白"
+        brief = f"{symbol}，{scene}，{shot_size}，{light}，{color}"
+        image_prompt = (
+            f"横屏16:9，{brief}，主体偏左，{whitespace}，{BASE_STYLE}，"
+            f"负面：{NEGATIVE}"
+        )
+        keyword = clean[:12]
+        motion = (
+            f"镜头{camera}，{speed}速度，"
+            + ("自然流动" if "空镜" in shot_size else "轻微电影感动态")
+        )
+        shots.append({
+            "编号": f"{idx + 1:03d}",
+            "口播句": clean,
+            "口播句关键词": keyword,
+            "主情绪": emotion,
+            "辅助情绪": "、".join(extras[:2]),
+            "景别": shot_size,
+            "运镜方式": camera,
+            "运镜速度": speed,
+            "留白位置": whitespace,
+            "核心象征物": symbol,
+            "场景": scene,
+            "光线": light,
+            "色彩": color,
+            "提示词简版": brief,
+            "图生视频运镜词": motion,
+            "文生图提示词": image_prompt,
+        })
+    return shots
+
+
+def to_markdown(shots: list[dict], topic: str = "", title: str = "") -> str:
+    """输出人工可审核的分镜表 + 完整提示词（用户模板格式）。"""
+    lines = [
+        f"# 分镜提示词 · {title or topic or '口播稿'}",
+        "",
+        f"- 选题：{topic}",
+        f"- 分镜数：{len(shots)}（与字幕帧、画面帧、视频片段一一对应）",
+        "- 统一风格：中国水墨画、宣纸质感、写意、墨色浓淡、淡彩点缀、大面积留白",
+        "- 构图：横屏16:9、主体偏左、右侧留白；不生成具体神像/文字（见负面词）",
+        "",
+        "## 分镜表",
+        "",
+        "| 编号 | 口播句关键词 | 主情绪 | 辅助情绪 | 景别 | 运镜方式 | 留白位置 | 核心象征物 | 场景 | 光线 | 色彩 | 提示词简版 | 图生视频运镜词 |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for s in shots:
+        lines.append(
+            "| " + " | ".join([
+                s["编号"], s["口播句关键词"], s["主情绪"], s["辅助情绪"],
+                s["景别"], s["运镜方式"], s["留白位置"], s["核心象征物"],
+                s["场景"], s["光线"], s["色彩"], s["提示词简版"],
+                s["图生视频运镜词"],
+            ]) + " |"
+        )
+    lines += ["", "## 逐镜完整提示词（直接可复制生图）", ""]
+    for s in shots:
+        lines += [
+            f"### {s['编号']}（口播：{s['口播句']}）", "",
+            f"文生图：{s['文生图提示词']}", "",
+            f"运镜：{s['图生视频运镜词']}", "",
+        ]
+    return "\n".join(lines)
+
+
+_GEN_CACHE: object | None = None
+
+
+def _gen_module():
+    """复用已验证的 Cloudflare 生图函数，避免重复实现。"""
+    global _GEN_CACHE
+    if _GEN_CACHE is None:
+        path = config.BASE / "scripts" / "gen_background.py"
+        spec = importlib.util.spec_from_file_location("_wb_gen_background", path)
+        if spec is None or spec.loader is None:
+            raise RuntimeError(f"无法加载生图脚本：{path}")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _GEN_CACHE = mod
+    return _GEN_CACHE
+
+
+def storyboard_enabled() -> bool:
+    return os.environ.get("SHORTVIDEO_STORYBOARD", "on").strip().lower() not in (
+        "off", "0", "false", "no"
+    )
+
+
+def generate_images(
+    shots: list[dict], out_dir: Path, steps: int = 4
+) -> tuple[list[Path | None], str]:
+    """按分镜编号顺序生成配图。
+
+    返回 (图片路径列表, 来源说明)。列表长度 == 分镜数；失败的镜为 None，
+    由渲染层回退到关键词背景。顺序由 shot['编号'] 保证，不 shuffling。
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    results: list[Path | None] = [None] * len(shots)
+    if not shots:
+        return results, "未启用分镜配图"
+
+    gen = _gen_module()
+    ok = 0
+    for shot in shots:
+        out = out_dir / f"shot_{shot['编号']}.jpg"
+        try:
+            jpeg = gen.generate(shot["文生图提示词"], steps)
+            gen.to_16_9(jpeg, out)
+            results[int(shot["编号"]) - 1] = out
+            ok += 1
+        except Exception as exc:  # 单镜失败不影响其余镜，但如实记录
+            print(f"[warn] 分镜 {shot['编号']} 配图失败，回退背景：{exc}")
+    source = f"分镜配图 {ok}/{len(shots)} 张（水墨风，按编号顺序）"
+    return results, source

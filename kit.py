@@ -10,11 +10,12 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from datetime import datetime
 from pathlib import Path
 
-from src import bgm, compose, config, content, hook, risk_control, script_prompt
+from src import bgm, compose, config, content, hook, risk_control, script_prompt, storyboard
 from src.compliance import check_compliance
 from src.visual import FontMissingError, render_frames, split_sentences, write_srt
 
@@ -67,7 +68,7 @@ class ShortVideoKit:
         (out_dir / "风控报告.md").write_text(
             risk_control.format_report_md(risk_report, ts), encoding="utf-8"
         )
-        print(f"[1/6] 选题完成：{topic}")
+        print(f"[1/7] 选题完成：{topic}")
         print(f"      标题：{title}")
         print(f"      口播稿来源：{script_source}（{script_prompt.script_style()} 档）")
         print(f"      钩子：{hook_text}（{hook_source}）")
@@ -78,9 +79,9 @@ class ShortVideoKit:
         # 2) 合规检查（对风控改写后的文案复核）
         passed, issues = self.check_compliance(script)
         if not passed:
-            print(f"[2/6] 合规检查未通过：{issues}")
+            print(f"[2/7] 合规检查未通过：{issues}")
         else:
-            print(f"[2/6] 合规检查通过（提示 {len(issues)} 条）")
+            print(f"[2/7] 合规检查通过（提示 {len(issues)} 条）")
 
         # 3) 配音
         from src import voice
@@ -94,23 +95,55 @@ class ShortVideoKit:
         duration = compose.probe_duration(wav)
         mixed_audio, bgm_info = bgm.mix(wav, duration, work)
         bgm_note = f" + BGM（{bgm_info['来源']}，音量 {bgm_info['音量']}）" if bgm_info.get("启用") else "（BGM 已关闭）"
-        print(f"[3/6] 配音完成：{engine}{bgm_note}")
+        print(f"[3/7] 配音完成：{engine}{bgm_note}")
 
-        # 4) 画面 + 字幕烧录（16:9 横屏 + 美人篆字幕 + 按文案匹配背景图）
+        # 4) 分镜提示词 + 按分镜顺序配图 + 画面/字幕烧录
+        #    关键：分镜、配图、字幕帧、画面帧、视频片段全部以 frame_texts 为唯一来源，
+        #    按下标一一对应，保证合成顺序不会混乱。
         sentences = split_sentences(script)
         # 15 字短句合并成字幕帧，避免六板块稿帧数暴涨（画面与字幕同步）
         frame_texts = script_prompt.group_sentences(sentences)
+
+        shots: list[dict] = []
+        shot_images: list[Path | None] | None = None
+        bg_source = ""
+        if storyboard.storyboard_enabled():
+            shots = storyboard.build_shots(frame_texts, topic=topic, title=title)
+            # 分镜表供人工审核，顺序即最终成片顺序
+            (out_dir / "分镜提示词.md").write_text(
+                storyboard.to_markdown(shots, topic, title), encoding="utf-8"
+            )
+            (out_dir / "分镜提示词.json").write_text(
+                json.dumps(shots, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            shot_images, shot_source = storyboard.generate_images(
+                shots, work / "storyboard",
+                steps=int(os.environ.get("SHORTVIDEO_STORYBOARD_STEPS", "4")),
+            )
+            bg_source = shot_source
+            print(f"[4/7] 分镜提示词完成：{len(shots)} 镜（顺序即成片顺序）")
+            print(f"      分镜配图：{shot_source}")
+        else:
+            print("[4/7] 分镜已关闭（SHORTVIDEO_STORYBOARD=off），用关键词背景")
+
+        # 顺序自检：分镜数必须等于字幕帧数；配图列表长度须等于字幕帧数
+        if shots:
+            assert len(shots) == len(frame_texts), "分镜数与字幕帧数不一致"
+        if shot_images is not None:
+            assert len(shot_images) == len(frame_texts), "配图数与字幕帧数不一致"
+
         try:
             frames, bg_source = render_frames(
                 title, frame_texts, work / "frames",
                 account=config.ACCOUNT, topic=topic,
+                shot_images=shot_images, bg_source_override=bg_source,
             )
         except FontMissingError as exc:
             raise RuntimeError(f"画面生成失败（卡在第 4 步字幕字体）：{exc}") from exc
         per = duration / max(len(frame_texts), 1)
         write_srt(frame_texts, [per] * len(frame_texts), out_dir / "字幕.srt")
         shutil.copy(wav, out_dir / "配音.wav")
-        print(f"[4/6] 画面与字幕完成：{len(frames)} 帧，音频 {duration:.1f}s")
+        print(f"[5/7] 画面与字幕完成：{len(frames)} 帧，音频 {duration:.1f}s")
         print(f"      画幅：{config.ASPECT}（{config.VIDEO_WIDTH}x{config.VIDEO_HEIGHT}）"
               f" / 字幕字体：美人篆 / 背景来源：{bg_source}")
 
@@ -120,9 +153,9 @@ class ShortVideoKit:
             real_duration = compose.compose(frames, mixed_audio, video, duration)
         except compose.ComposeError as exc:
             raise RuntimeError(f"合成失败（卡在第 5 步成片合成）：{exc}") from exc
-        print(f"[5/6] 成片完成：{video}")
+        print(f"[6/7] 成片完成：{video}")
 
-        # 6) 发布信息卡（仅物料信息，不含任何自动发布代码）
+        # 7) 发布信息卡（仅物料信息，不含任何自动发布代码）
         cards = {
             "选题": topic,
             "标题": title,
@@ -138,6 +171,13 @@ class ShortVideoKit:
             "画幅": f"{config.ASPECT}（{config.VIDEO_WIDTH}x{config.VIDEO_HEIGHT}）",
             "字幕字体": "美人篆",
             "背景来源": bg_source,
+            "分镜": {
+                "启用": bool(shots),
+                "分镜数": len(shots),
+                "配图数": sum(1 for x in (shot_images or []) if x is not None),
+                "提示词文件": "分镜提示词.md" if shots else "",
+                "说明": "分镜→配图→字幕帧→视频片段按下标一一对应，顺序即成片顺序",
+            },
             "配音引擎": engine,
             "BGM": bgm_info,
             "账号名": config.ACCOUNT,
@@ -153,5 +193,5 @@ class ShortVideoKit:
         card_path.write_text(
             json.dumps(cards, ensure_ascii=False, indent=2), encoding="utf-8"
         )
-        print(f"[6/6] 发布信息卡完成：{card_path}")
+        print(f"[7/7] 发布信息卡完成：{card_path}")
         return cards

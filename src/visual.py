@@ -180,8 +180,14 @@ def render_frames(
     out_dir: Path,
     account: str = "",
     topic: str = "",
+    shot_images: list[Path | None] | None = None,
+    bg_source_override: str = "",
 ) -> tuple[list[Path], str]:
     """每个分句渲染一张横屏 PNG，美人篆字幕烧录在画面上。
+
+    shot_images：按分镜编号顺序排列的背景图列表（None 表示该镜回退）。
+    必须保证 len(shot_images) == len(sentences)，画面帧 i 用 shot_images[i]，
+    从而与字幕帧、视频片段严格对齐，合成不会乱序。
 
     返回 (图片路径列表, 背景来源描述)。
     """
@@ -198,11 +204,15 @@ def render_frames(
     sub_font = load_seal_font(sub_size)
 
     bg_path, bg_theme = pick_background(topic + "".join(sentences))
-    bg_source = f"{bg_theme}（{bg_path.name}）" if bg_path else "渐变底色"
+    fallback_source = f"{bg_theme}（{bg_path.name}）" if bg_path else "渐变底色"
+    bg_source = bg_source_override or fallback_source
 
     frames: list[Path] = []
     for idx, sentence in enumerate(sentences):
-        if bg_path:
+        shot_img = shot_images[idx] if shot_images and idx < len(shot_images) else None
+        if shot_img is not None and Path(shot_img).exists():
+            img = _load_background(Path(shot_img), w, h, seed=idx)
+        elif bg_path:
             img = _load_background(bg_path, w, h, seed=idx)
         else:
             img = _gradient(w, h, seed=idx * 7 + 3)
