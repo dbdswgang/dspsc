@@ -262,21 +262,36 @@ def interleaved_pool(data: dict | None = None) -> list[str]:
     return out
 
 
-def pick_interleaved(day_ordinal: int) -> tuple[str, str] | None:
-    """按日期从穿插队列里取一个选题。
+def pick_interleaved(
+    day_ordinal: int, exclude: list[str] | None = None
+) -> tuple[str, str, bool] | None:
+    """按日期从穿插队列里取一个选题，自动跳过已发布/被排除的主题。
 
-    返回 (选题, 梯队名)；文件不存在或无主题词时返回 None。
+    exclude: 要跳过的主题列表（传入已发布记录）。为 None 时自动读取已发布记录。
+    返回 (选题, 梯队名, 是否跳过了已发布项)；无可用主题返回 None。
     """
+    from . import publish_log
+
     data = load_saved_tiers()
     if not data:
         return None
     pool = interleaved_pool(data)
     if not pool:
         return None
-    topic = pool[day_ordinal % len(pool)]
-    tier_name = ""
-    for t in TIERS:
-        if topic in data.get(t["name"], []):
-            tier_name = t["name"]
-            break
-    return topic, tier_name
+
+    published = publish_log.load() if exclude is None else exclude
+    n = len(pool)
+    start = day_ordinal % n
+    skipped = False
+    for offset in range(n):
+        topic = pool[(start + offset) % n]
+        if publish_log.is_published(topic, published):
+            skipped = True
+            continue
+        tier_name = ""
+        for t in TIERS:
+            if topic in data.get(t["name"], []):
+                tier_name = t["name"]
+                break
+        return topic, tier_name, skipped
+    return None

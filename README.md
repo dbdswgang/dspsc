@@ -33,6 +33,21 @@ python mine_topics.py --material "补充检索素材文本"
 - 配了 `LLM_API_KEY` 时走大模型按内置提示词生成；未配置时用内置种子库（基于公开检索整理），离线可用。
 - **数据来源如实说明**：抖音/快手/视频号无公开热榜 API，未接付费数据源时结果并非平台官方实时数据；如有付费数据，用 `--material` 传入文本即可参与生成。
 
+## 自动选题（三梯队穿插 + 跳过已发布）
+
+每日出片不传选题时，自动从三梯队按「第一→第二→第三」穿插选取，流量属性轮换，
+不连续几天同类；并自动跳过 `data/已发布记录.md` 里已发布过的主题：
+
+```
+python run_daily.py                                  # 自动选题出片
+python mark_published.py "选题名"                    # 发布后标记，之后不再被抽到
+python mark_published.py --card 成片/待审核/时间戳/发布信息卡.json
+python mark_published.py --list                      # 查看已发布记录
+SHORTVIDEO_TOPIC_SOURCE=library python run_daily.py  # 回退到旧选题库轮换
+```
+
+发布是人工在平台完成的，程序无法得知，所以发布后请标记一条（也可直接编辑 `data/已发布记录.md`）。
+
 ## 依赖
 
 - Python 3.11、ffmpeg/ffprobe、中文字体（默认 Noto Sans CJK）

@@ -75,8 +75,9 @@ def pick_topic(day: date | None = None) -> str:
     if source != "library":
         picked = topic_miner.pick_interleaved(day.toordinal())
         if picked:
-            topic, tier_name = picked
-            print(f"      选题来源：三梯队穿插（{tier_name}）")
+            topic, tier_name, skipped_published = picked
+            note = "，已跳过已发布项" if skipped_published else ""
+            print(f"      选题来源：三梯队穿插（{tier_name}{note}）")
             return topic
 
     topics = load_topics()
