@@ -86,6 +86,15 @@ SHORTVIDEO_TOPIC_SOURCE=library python run_daily.py  # 回退到旧选题库轮�
 
 账号名默认 `三生静心`，可用环境变量 `SHORTVIDEO_ACCOUNT` 覆盖；`SHORTVIDEO_RISK=off` 可临时关闭风控。所有改动仅辅助人工审核，不代替平台审核。
 
+## 背景音乐（BGM）
+
+`src/bgm.py` 在「配音之后、合成之前」把配音与背景音乐混成一条音轨，再合成进成片。信息卡「BGM」字段记录来源与音量，便于审核。
+
+- **默认**：程序生成一段柔和的五声音阶轻音乐（宫商角徵羽 + 低音铺底，带淡入淡出），纯 Python 标准库，离线可用、云端 Actions 同样可用，**不下载任何平台音乐，无版权风险**。
+- **自有音乐**：设 `BGM_FILE=C:\路径\music.mp3`（或 wav），改用你的文件；**音乐版权由使用者自行负责**，项目不附带任何第三方音乐。
+- **音量**：`BGM_VOLUME=0.12`（默认，配音清晰优先），范围 0–1；`SHORTVIDEO_BGM=off` 可关闭。
+- 混音时 BGM 循环至配音长度，成片时长不受影响；原始配音仍保留在成片目录的 `配音.wav`。
+
 ## 依赖
 
 - Python 3.11、ffmpeg/ffprobe、中文字体（默认 Noto Sans CJK）
