@@ -70,6 +70,9 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           RUN_ID: ${{ github.run_number }}
+          LANG: C.UTF-8
+          LC_ALL: C.UTF-8
+          PYTHONIOENCODING: utf-8
         run: |
           # 前置校验：Token 必须从 cfut_ 开头（Cloudflare 新格式），
           # 防止误把页面标签 "token" 一起复制进 Secret（那样会以 tokencfu 开头导致 401）
@@ -89,10 +92,12 @@ jobs:
             NAME="定时背景"
             STEPS="4"
           fi
+          # 文件名前缀只用 ASCII（run_number），避免中文被 runner 转成 ? 造成非法路径
+          SAFE_NAME="bg_${RUN_ID}"
           if [ -n "$THEME" ]; then
-            $PY scripts/gen_background.py "$PROMPT" --theme "$THEME" --name "$NAME" --steps "$STEPS"
+            $PY scripts/gen_background.py "$PROMPT" --out "data/素材/背景/${THEME}/${SAFE_NAME}.jpg" --steps "$STEPS"
           else
-            $PY scripts/gen_background.py "$PROMPT" --out "data/素材/背景/${NAME}_${RUN_ID}.jpg" --steps "$STEPS"
+            $PY scripts/gen_background.py "$PROMPT" --out "data/素材/背景/${SAFE_NAME}.jpg" --steps "$STEPS"
           fi
 
       - name: 提交生成的背景图

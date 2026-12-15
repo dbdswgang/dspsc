@@ -19,3 +19,5 @@ _scheduled_run.bat
 # 系统文件
 .DS_Store
 Thumbs.db
+# WorkBuddy 本地展示图片时生成的缓存标记
+*.miora
