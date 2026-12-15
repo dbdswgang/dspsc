@@ -71,6 +71,8 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           RUN_ID: ${{ github.run_number }}
         run: |
+          # 脱敏诊断：只显示长度与前缀，便于确认 Secret 是否完整填入
+          echo "诊断: ACCOUNT_ID 长度=${#CLOUDFLARE_ACCOUNT_ID} TOKEN 长度=${#CLOUDFLARE_API_TOKEN} TOKEN 前缀=${CLOUDFLARE_API_TOKEN:0:8}"
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             PROMPT="${{ inputs.prompt }}"
             THEME="${{ inputs.theme }}"
