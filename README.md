@@ -13,11 +13,25 @@
 | --- | --- |
 | 本地手动 | 双击 `scripts/run_daily.bat`（自动检测 Python），或命令行 `python run_daily.py` |
 | 本地自动 | 管理员运行 `powershell -ExecutionPolicy Bypass -File scripts/setup_windows_task.ps1`，注册任务 `XuanxueShortVideoDaily`（每天 08:00，自动探测 Python/ffmpeg 并生成包装脚本规避 Store 占位符） |
-
-`run_daily.bat` 自动检测顺序：`PYTHON_BIN` 环境变量 → `python3.11` → `python3` → `python`，会跳过 Microsoft Store 占位程序。若系统里 `python` 是 Store 占位符，可设 `PYTHON_BIN=C:\路径\python.exe` 直接指定。
 | 手机手动 / 云端自动 | GitHub Actions：Actions 页点 `Run workflow` 手动触发；定时 `0 0 * * *` UTC = 北京 08:00 |
 
+`run_daily.bat` 自动检测顺序：`PYTHON_BIN` 环境变量 → `python3.11` → `python3` → `python`，会跳过 Microsoft Store 占位程序。若系统里 `python` 是 Store 占位符，可设 `PYTHON_BIN=C:\路径\python.exe` 直接指定。
+
 云端产物在 Actions 运行的 Artifacts 里下载：`成片-<run号>`。换手机不影响，登录同一 GitHub 账号即可。
+
+## 选题词三梯队挖掘
+
+围绕「东北出马民俗 / 北方民间信仰」，按三梯队模型产出细分主题词（排除仙缘、打窍、婴灵、冤亲债主等宽泛大词）：
+
+```
+python mine_topics.py                # 生成 data/选题词三梯队.md
+python mine_topics.py --adopt        # 同时把主题词写入选题库，供每日出片轮流选取
+python mine_topics.py --material "补充检索素材文本"
+```
+
+- 三梯队：①高搜索核心词（打底）②高互动痛点词（涨粉）③爆款话题词（冲爆款），每梯队 ≥6 个细分主题词。
+- 配了 `LLM_API_KEY` 时走大模型按内置提示词生成；未配置时用内置种子库（基于公开检索整理），离线可用。
+- **数据来源如实说明**：抖音/快手/视频号无公开热榜 API，未接付费数据源时结果并非平台官方实时数据；如有付费数据，用 `--material` 传入文本即可参与生成。
 
 ## 依赖
 
