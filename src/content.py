@@ -111,7 +111,8 @@ def make_script_with_meta(topic: str) -> tuple[str, str]:
         return custom, "口播稿库.md"
 
     # 2) 可选 LLM：走固化后的六板块提示词
-    api_key = os.environ.get("LLM_API_KEY")
+    # 文案大模型默认 DeepSeek：优先读 DEEPSEEK_API_KEY，兼容旧名 LLM_API_KEY
+    api_key = os.environ.get("DEEPSEEK_API_KEY") or os.environ.get("LLM_API_KEY")
     if api_key:
         try:
             return _llm_script(topic, api_key), "LLM（六板块提示词）"
@@ -149,21 +150,23 @@ def _llm_script(topic: str, api_key: str) -> str:
     import urllib.request
 
     endpoint = os.environ.get(
-        "LLM_API_ENDPOINT", "https://api.openai.com/v1/chat/completions"
+        "LLM_API_ENDPOINT", "https://api.deepseek.com/chat/completions"
     )
-    model = os.environ.get("LLM_MODEL", "gpt-4o-mini")
+    model = os.environ.get("LLM_MODEL", "deepseek-flash")
     style = script_prompt.script_style()
     max_tokens = int(os.environ.get("LLM_MAX_TOKENS", "1000" if style == "short" else "4000"))
-    payload = json.dumps(
-        {
-            "model": model,
-            "temperature": float(os.environ.get("LLM_TEMPERATURE", "0.8")),
-            "max_tokens": max_tokens,
-            "messages": [
-                {"role": "user", "content": script_prompt.build_prompt(topic, config.ACCOUNT)}
-            ],
-        }
-    ).encode("utf-8")
+    body = {
+        "model": model,
+        "temperature": float(os.environ.get("LLM_TEMPERATURE", "0.8")),
+        "max_tokens": max_tokens,
+        "messages": [
+            {"role": "user", "content": script_prompt.build_prompt(topic, config.ACCOUNT)}
+        ],
+    }
+    # DeepSeek V4 默认可能开启思考链，写稿不需要，显式关闭以免把思考过程写进稿子
+    if "deepseek" in endpoint:
+        body["thinking"] = {"type": "disabled"}
+    payload = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(
         endpoint,
         data=payload,

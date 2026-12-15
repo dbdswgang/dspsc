@@ -102,23 +102,25 @@ def is_excluded(topic: str) -> bool:
 
 
 def _call_llm(extra_material: str) -> dict | None:
-    api_key = os.environ.get("LLM_API_KEY")
+    # 与文案写稿统一：优先 DeepSeek 密钥，兼容旧名 LLM_API_KEY
+    api_key = os.environ.get("DEEPSEEK_API_KEY") or os.environ.get("LLM_API_KEY")
     if not api_key:
         return None
     try:
         import urllib.request
 
         endpoint = os.environ.get(
-            "LLM_API_ENDPOINT", "https://api.openai.com/v1/chat/completions"
+            "LLM_API_ENDPOINT", "https://api.deepseek.com/chat/completions"
         )
-        model = os.environ.get("LLM_MODEL", "gpt-4o-mini")
+        model = os.environ.get("LLM_MODEL", "deepseek-flash")
         prompt = PROMPT_TEMPLATE.format(extra_material=extra_material or "（无补充素材）")
-        payload = json.dumps(
-            {
-                "model": model,
-                "messages": [{"role": "user", "content": prompt}],
-            }
-        ).encode("utf-8")
+        body = {
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+        }
+        if "deepseek" in endpoint:
+            body["thinking"] = {"type": "disabled"}
+        payload = json.dumps(body).encode("utf-8")
         req = urllib.request.Request(
             endpoint,
             data=payload,

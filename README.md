@@ -34,7 +34,7 @@ python mine_topics.py --material "补充检索素材文本"
 ```
 
 - 三梯队：①高搜索核心词（打底）②高互动痛点词（涨粉）③爆款话题词（冲爆款），每梯队 ≥6 个细分主题词。
-- 配了 `LLM_API_KEY` 时走大模型按内置提示词生成；未配置时用内置种子库（基于公开检索整理），离线可用。
+- 配了 `DEEPSEEK_API_KEY`（或旧名 `LLM_API_KEY`）时走 DeepSeek 按内置提示词生成；未配置时用内置种子库（基于公开检索整理），离线可用。
 - **数据来源如实说明**：抖音/快手/视频号无公开热榜 API，未接付费数据源时结果并非平台官方实时数据；如有付费数据，用 `--material` 传入文本即可参与生成。
 
 ## 自动选题（三梯队穿插 + 跳过已发布）
@@ -239,7 +239,7 @@ CogView-3-Flash 是官方常驻免费模型，按次计费为 0，无需信用�
 - Python 3.11、ffmpeg/ffprobe、**美人篆字体文件**（`data/字体/`，用户自备）
 - （仅 HelloGen / image.z.ai 网页后端需要）Node.js + `npm install playwright-core` + 本机 Chrome
 - 环境变量（可选，均非必需）：
-  - `LLM_API_KEY` / `LLM_API_ENDPOINT` / `LLM_MODEL`：大模型写稿，不配用内置模板
+  - `DEEPSEEK_API_KEY`：文案大模型默认 DeepSeek，密钥只放环境变量/Secrets；不配则用内置模板。`LLM_API_KEY`（旧名，兼容）、`LLM_API_ENDPOINT`（默认 `https://api.deepseek.com/chat/completions`）、`LLM_MODEL`（默认 `deepseek-flash`）可覆盖；DeepSeek 调用自动关闭思考链
   - `TTS_ENGINE=edge` + `TTS_VOICE`：使用 edge-tts 在线配音；默认离线 pyttsx3。在线配音默认男声「云扬」(`zh-CN-YunyangNeural`)，可用 `TTS_VOICE` 覆盖（如 `zh-CN-YunxiNeural` 云希、`zh-CN-YunjianNeural` 云健）
   - `SHORTVIDEO_FONT_SEAL`：美人篆字体文件路径（否则自动扫描 data/字体/）
   - `SHORTVIDEO_ASPECT`：`16:9`（默认）或 `9:16`

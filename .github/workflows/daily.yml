@@ -79,9 +79,11 @@ jobs:
 
       - name: 生成成片（可选大模型写稿，未配置则用内置模板）
         env:
+          # 文案大模型默认 DeepSeek；密钥只放 Secrets。旧 LLM_* 仍兼容。
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
-          LLM_API_ENDPOINT: ${{ secrets.LLM_API_ENDPOINT }}
-          LLM_MODEL: ${{ secrets.LLM_MODEL }}
+          LLM_API_ENDPOINT: https://api.deepseek.com/chat/completions
+          LLM_MODEL: deepseek-flash
           TTS_ENGINE: edge
           TTS_VOICE: zh-CN-YunyangNeural
           SHORTVIDEO_TOPIC: ${{ github.event.inputs.topic }}
