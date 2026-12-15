@@ -27,6 +27,8 @@ const STATE_PATH = path.join(__dirname, '.hellogen-state.json');
 const CHROME = process.env.CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const API = 'https://api.hellogen.ai';
 
+function sleepMs(ms) { return new Promise(r => setTimeout(r, ms)); }
+
 function parseArgs(argv) {
   const a = { prompt: '', out: '', aspect: '16:9', timeout: 120, headless: true };
   const pos = [];
@@ -101,33 +103,34 @@ async function main() {
     console.error('[hellogen] 已提交生成请求，等待出图（最多 ' + args.timeout + 's）...');
 
     const deadline = Date.now() + args.timeout * 1000;
+    // 先等 taskId（POST /api/generate 的响应 intercepted 到 taskId）
+    while (!taskId && Date.now() < deadline) await page.waitForTimeout(500);
+    if (!taskId) throw new Error('未拿到 taskId（生成请求可能未提交/被限流）');
+
+    // 关键修复：SSE 事件流（/events）永不结束，重复 fetch 或 EventSource 都会
+    //   在页面累积挂起连接导致 Page crashed，且本环境收不到事件。实测站点提供
+    //   GET /api/tasks/<id> 轮询接口，返回 JSON：status/queuePosition/resultUrl。
+    //   改为 Node 侧定时轮询该接口，不碰 SSE，页面稳定且能拿到结果。
     let resultUrl = '';
     let lastStatus = '';
     while (Date.now() < deadline) {
-      if (!taskId) { await page.waitForTimeout(1000); continue; }
-      // 在页面上下文读 SSE 的当前快照（fetch 会拿到已积累的事件文本）
-      const ev = await page.evaluate(async (tid) => {
+      const r = await context.request.get(API + '/api/tasks/' + taskId, { timeout: 30000 }).catch(() => null);
+      if (r && r.ok()) {
         try {
-          const r = await fetch('/api/tasks/' + tid + '/events', { credentials: 'include' });
-          const t = await r.text();
-          // 取最后一条 data JSON
-          const blocks = t.split('data: ').slice(1);
-          const last = blocks.length ? blocks[blocks.length - 1].split('\n')[0] : '';
-          return { status: r.status, last };
-        } catch (e) { return { error: String(e) }; }
-      }, taskId).catch(() => null);
-      if (ev && ev.last) {
-        try {
-          const d = JSON.parse(ev.last);
-          if (d.status !== lastStatus) { lastStatus = d.status; console.error('[hellogen] 状态:', d.status, '| 队位:', d.queuePosition ?? '-'); }
-          if (d.status === 'done' && d.resultUrl) { resultUrl = d.resultUrl; break; }
-          if (d.status === 'failed' || d.error) throw new Error('生成失败: ' + (d.error || d.errorCode || 'unknown'));
+          const d = await r.json();
+          const status = d.status || '';
+          if (status && status !== lastStatus) {
+            lastStatus = status;
+            console.error('[hellogen] 状态:', status, '| 队位:', d.queuePosition ?? '-', '| 预计:', d.etaMs ? Math.round(d.etaMs / 1000) + 's' : '-');
+          }
+          if (status === 'done' && d.resultUrl) { resultUrl = d.resultUrl; break; }
+          if (status === 'failed' || d.error) throw new Error('生成失败: ' + (d.error || d.errorCode || 'unknown'));
         } catch (pe) {
           if (String(pe).startsWith('生成失败')) throw pe;
-          // JSON 未完整，忽略
+          // JSON 解析异常忽略，下轮重试
         }
       }
-      await page.waitForTimeout(2500);
+      await sleepMs(3000);
     }
 
     if (!resultUrl) throw new Error('等待超时：未拿到 resultUrl。可能免费次数用尽/排队过长/生成失败。');

@@ -29,6 +29,17 @@ MELODY_SEQ = (0, 2, 4, 3, 2, 1, 0, 2, 3, 4, 5, 4, 3, 2, 1, 0)
 BASS_SEQ = (0, 3, 2, 4)
 NOTE_SECONDS = 0.85
 
+# 免费背景音乐（纯程序生成，零版权风险）：
+# 三和弦铺底让听感从"电子单音"变成"有和声的轻音乐"。每行是三个音在 MELODY_HZ
+# 中的下标，构成大/小三和弦，随乐句缓慢更替，配少量泛音与颤音增加真实感。
+CHORDS = (
+    (0, 2, 4),  # 宫和弦 C-E-G
+    (3, 5, 0),  # 徵和弦 G-B-D(高八度近似)
+    (1, 3, 5),  # 商和弦 D-F-A
+    (4, 6, 2),  # 羽和弦 A-C-E
+)
+CHORD_SECONDS = NOTE_SECONDS * 4
+
 
 class BGMError(RuntimeError):
     pass
@@ -66,33 +77,60 @@ def _note(freq: float, seconds: float, amp: float) -> array.array:
         else:
             env = 1.0
         t = i / SAMPLE_RATE
-        val = math.sin(2 * math.pi * freq * t) + 0.22 * math.sin(4 * math.pi * freq * t)
+        # 轻微颤音（vibrato）：5Hz 内调制音高，听感更像真实弹拨/吹奏乐器
+        vib = 1.0 + 0.004 * math.sin(2 * math.pi * 5.0 * t)
+        ph = 2 * math.pi * freq * vib * t
+        val = (
+            math.sin(ph)
+            + 0.22 * math.sin(2 * ph)      # 二次泛音
+            + 0.09 * math.sin(3 * ph)      # 三次泛音
+        )
         buf.append(int(max(-1.0, min(1.0, val * env * amp)) * 32767))
     return buf
 
 
 def generate(duration: float, out_wav: Path) -> None:
-    """生成 duration 秒的轻音乐到 out_wav（16bit 单声道 wav）。"""
+    """生成 duration 秒的轻音乐到 out_wav（16bit 单声道 wav）。
+
+    生成式轻音乐，无任何第三方素材、零版权风险：
+      旋律层：五声音阶 + 二次/三次泛音 + 轻微颤音（vibrato）
+      和声层：四和弦缓慢更替的三和弦铺底
+      低音层：根音长音
+    本地与云端用完全相同算法，离线可复现。
+    """
     total = int(duration * SAMPLE_RATE)
     samples = array.array("h", [0]) * total
     note_len = int(NOTE_SECONDS * SAMPLE_RATE)
+    chord_len = int(CHORD_SECONDS * SAMPLE_RATE)
     notes = [_note(freq / 2, NOTE_SECONDS, 0.30) for freq in MELODY_HZ]
     bass = [_note(freq / 4, NOTE_SECONDS * 4, 0.16) for freq in MELODY_HZ]
 
+    def add(buf, start, gain):
+        for j, v in enumerate(buf):
+            if start + j >= total:
+                break
+            samples[start + j] += int(v * gain)
+
+    # 和声铺底：每个乐句换一次和弦，三个音叠加、音量很轻，只做背景垫
+    chord_pos = 0
+    ci = 0
+    while chord_pos < total:
+        chord = CHORDS[ci % len(CHORDS)]
+        for n_idx in chord:
+            pad = _note(MELODY_HZ[n_idx] / 2, CHORD_SECONDS, 0.10)
+            add(pad, chord_pos, 0.45)
+        chord_pos += chord_len
+        ci += 1
+
+    # 旋律 + 低音
     pos = 0
     idx = 0
     while pos < total:
         mel = notes[MELODY_SEQ[idx % len(MELODY_SEQ)]]
-        for j, v in enumerate(mel):
-            if pos + j >= total:
-                break
-            samples[pos + j] += int(v * 0.55)
+        add(mel, pos, 0.55)
         if idx % 4 == 0:
             b = bass[BASS_SEQ[(idx // 4) % len(BASS_SEQ)]]
-            for j, v in enumerate(b):
-                if pos + j >= total:
-                    break
-                samples[pos + j] += int(v)
+            add(b, pos, 1.0)
         pos += note_len
         idx += 1
 
@@ -105,7 +143,7 @@ def generate(duration: float, out_wav: Path) -> None:
             g *= i / max(fade_in, 1)
         if i > total - fade_out:
             g *= (total - i) / max(fade_out, 1)
-        samples[i] = int(samples[i] * g)
+        samples[i] = int(max(-32768, min(32767, int(samples[i] * g))))
 
     out_wav.parent.mkdir(parents=True, exist_ok=True)
     with wave.open(str(out_wav), "wb") as w:

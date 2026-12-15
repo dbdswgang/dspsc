@@ -47,6 +47,63 @@ class ShortVideoKit:
         except (json.JSONDecodeError, OSError):
             return None
 
+    # ---------- 选题/文案 md 产物（本地与云端同构）----------
+    @staticmethod
+    def _topic_source_note(topic: str) -> str:
+        """标注本次选题出自哪个梯队/来源，便于人工复核。"""
+        try:
+            from src import topic_miner
+            data = topic_miner.load_saved_tiers()
+            if data:
+                for tier in topic_miner.TIERS:
+                    if topic in data.get(tier["name"], []):
+                        return f"选题词三梯队 · {tier['name']}"
+            if topic in content.load_topics():
+                return "选题库.md"
+        except Exception:
+            pass
+        return "命令行/环境变量指定"
+
+    def _write_topic_md(self, out_dir: Path, topic: str, ts: str) -> None:
+        """把本次自动选题的结果与来源单独写成 选题.md。"""
+        lines = [
+            "# 本次选题",
+            "",
+            f"- 选题：{topic}",
+            f"- 选题来源：{self._topic_source_note(topic)}",
+            f"- 账号：{config.ACCOUNT}",
+            f"- 生成时间：{ts}",
+            "",
+            "> 选题来自仓库 data/ 下的选题词三梯队 / 选题库（本地与云端同一份数据）；",
+            "> 若通过 SHORTVIDEO_TOPIC 或命令行指定，则来源标注为手动指定。",
+        ]
+        (out_dir / "选题.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    @staticmethod
+    def _write_script_md(
+        out_dir: Path, topic: str, title: str, script: str,
+        script_source: str, hook_text: str, hook_source: str, ts: str,
+    ) -> None:
+        """把本次生成的标题/钩子/完整口播稿单独写成 文案.md。"""
+        hook_one_line = " ".join(x.strip() for x in hook_text.splitlines() if x.strip())
+        lines = [
+            "# 本次文案",
+            "",
+            f"- 选题：{topic}",
+            f"- 标题：{title}",
+            f"- 开头钩子：{hook_one_line}（来源：{hook_source}）",
+            f"- 文案来源：{script_source}",
+            f"- 篇幅档位：{script_prompt.script_style()}",
+            f"- 正文字数：{len(script.replace(chr(10), ''))}",
+            f"- 生成时间：{ts}",
+            "",
+            "## 口播稿正文",
+            "",
+            script.strip(),
+            "",
+        ]
+        (out_dir / "文案.md").write_text("\n".join(lines), encoding="utf-8")
+
     # ---------- 完整流程 ----------
     def run(self, topic: str | None = None) -> dict:
         config.ensure_dirs()
@@ -68,6 +125,9 @@ class ShortVideoKit:
         (out_dir / "风控报告.md").write_text(
             risk_control.format_report_md(risk_report, ts), encoding="utf-8"
         )
+        # 选题 / 文案过程单独存 md（本地与云端一致，均随成片 artifact 上传）
+        self._write_topic_md(out_dir, topic, ts)
+        self._write_script_md(out_dir, topic, title, script, script_source, hook_text, hook_source, ts)
         print(f"[1/7] 选题完成：{topic}")
         print(f"      标题：{title}")
         print(f"      口播稿来源：{script_source}（{script_prompt.script_style()} 档）")
@@ -175,6 +235,8 @@ class ShortVideoKit:
             "开头钩子": hook_text,
             "钩子来源": hook_source,
             "口播稿来源": script_source,
+            "选题_md": "选题.md",
+            "文案_md": "文案.md",
             "篇幅档位": script_prompt.script_style(),
             "文风校验": script_prompt.lint_script(raw_script),
             "口播稿字数": len(script.replace("\n", "")),
