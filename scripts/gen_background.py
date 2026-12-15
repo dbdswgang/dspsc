@@ -29,6 +29,11 @@ import urllib.request
 from pathlib import Path
 
 MODEL = "@cf/black-forest-labs/flux-1-schnell"
+# 定时任务使用的内置中文 prompt（写在 UTF-8 源码里，避免经 shell 传递丢失中文）
+DEFAULT_CLOUD_PROMPT = (
+    "金色莲花祥云，暖橙色调，禅意宁静，传统中式插画风格，"
+    "适合玄学科普视频背景，画面下方留白，无文字"
+)
 API_TMPL = (
     "https://api.cloudflare.com/client/v4/accounts/{account}/ai/run/{model}"
 )
@@ -105,22 +110,58 @@ def to_16_9(jpeg_bytes: bytes, out_path: Path, width: int = 1920, height: int = 
     print(f"已保存 16:9 背景图：{out_path}（{width}x{height}）")
 
 
+def read_gh_event_prompt() -> tuple[str, str, int]:
+    """从 GitHub Actions 的 event payload（UTF-8 JSON）读取 prompt/theme/steps。
+
+    workflow_dispatch 的中文输入经 ${{ inputs.xxx }} 注入 shell 会变成 '?'，
+    但 event payload 文件里保留原始 UTF-8，从这里读可避免中文丢失。
+    """
+    event_path = os.environ.get("GITHUB_EVENT_PATH")
+    if not event_path or not Path(event_path).exists():
+        raise GenError("未找到 GITHUB_EVENT_PATH，无法读取 workflow 输入")
+    with open(event_path, encoding="utf-8") as f:
+        event = json.load(f)
+    inputs = event.get("inputs") or {}
+    prompt = str(inputs.get("prompt") or "").strip()
+    theme = str(inputs.get("theme") or "").strip()
+    try:
+        steps = int(inputs.get("steps") or 4)
+    except (ValueError, TypeError):
+        steps = 4
+    if not prompt:
+        raise GenError("event payload 里没有 prompt")
+    return prompt, theme, steps
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Cloudflare 免费文生图 -> 16:9 背景素材")
-    ap.add_argument("prompt", help="画面描述（中文/英文均可）")
+    ap.add_argument("prompt", nargs="?", default="", help="画面描述（中文/英文均可）")
     ap.add_argument("--steps", type=int, default=4, help="扩散步数，1-8，默认 4")
     ap.add_argument("--theme", default="", help="主题文件夹名，如 修身心性；与 --out 二选一")
     ap.add_argument("--out", default="", help="直接指定输出图片路径")
     ap.add_argument("--name", default="AI背景", help="用 --theme 时的文件名前缀")
+    ap.add_argument("--from-gh-event", action="store_true",
+                    help="从 GitHub Actions event payload 读取 prompt/theme/steps（避免中文经 shell 丢失）")
+    ap.add_argument("--default-prompt", action="store_true",
+                    help="使用脚本内置中文 prompt（定时任务用）")
     args = ap.parse_args()
 
-    if not args.out and not args.theme:
+    if not args.out and not args.theme and not args.from_gh_event and not args.default_prompt:
         ap.error("请指定 --out 或 --theme")
 
-    print(f"[文生图] 模型：{MODEL} / steps={args.steps}")
-    print(f"[文生图] 提示词：{args.prompt}")
+    prompt, theme, steps = args.prompt, args.theme, args.steps
+    if args.from_gh_event:
+        prompt, ev_theme, ev_steps = read_gh_event_prompt()
+        if ev_theme:
+            theme = ev_theme
+        steps = ev_steps
+    elif args.default_prompt:
+        prompt = DEFAULT_CLOUD_PROMPT
+
+    print(f"[文生图] 模型：{MODEL} / steps={steps}")
+    print(f"[文生图] 提示词：{prompt}")
     try:
-        jpeg = generate(args.prompt, args.steps)
+        jpeg = generate(prompt, steps)
         print(f"[文生图] 出图成功，{len(jpeg)} 字节")
         if args.out:
             out = Path(args.out)

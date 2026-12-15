@@ -80,24 +80,13 @@ jobs:
             cfut_*) ;;
             *) echo "::error::CLOUDFLARE_API_TOKEN 格式不对：必须以 cfut_ 开头且完整，不要带 'token' 等多余前缀。当前长度 ${#CLOUDFLARE_API_TOKEN}。"; exit 1 ;;
           esac
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            PROMPT="${{ inputs.prompt }}"
-            THEME="${{ inputs.theme }}"
-            NAME="${{ inputs.name }}"
-            STEPS="${{ inputs.steps }}"
-          else
-            # 定时任务：自动生成一张禅意通用背景
-            PROMPT="金色莲花祥云，暖橙色调，禅意宁静，传统中式插画风格，适合玄学科普视频背景，无文字"
-            THEME=""
-            NAME="定时背景"
-            STEPS="4"
-          fi
-          # 文件名前缀只用 ASCII（run_number），避免中文被 runner 转成 ? 造成非法路径
+          # 中文 prompt 不经过 shell 传递（否则会被转成 ?），由脚本直接读 UTF-8 event payload
           SAFE_NAME="bg_${RUN_ID}"
-          if [ -n "$THEME" ]; then
-            $PY scripts/gen_background.py "$PROMPT" --out "data/素材/背景/${THEME}/${SAFE_NAME}.jpg" --steps "$STEPS"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            $PY scripts/gen_background.py --from-gh-event --out "data/素材/背景/${SAFE_NAME}.jpg"
           else
-            $PY scripts/gen_background.py "$PROMPT" --out "data/素材/背景/${SAFE_NAME}.jpg" --steps "$STEPS"
+            # 定时任务：用脚本内置的中文 prompt
+            $PY scripts/gen_background.py --default-prompt --out "data/素材/背景/${SAFE_NAME}.jpg"
           fi
 
       - name: 提交生成的背景图
