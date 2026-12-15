@@ -80,6 +80,9 @@ jobs:
           # 可选：官方 Z.AI GLM-Image API（按量付费）；配了密钥并把
           # SHORTVIDEO_IMAGE_BACKEND 设为 zai-api 时云端走此后端
           ZAI_API_KEY: ${{ secrets.ZAI_API_KEY }}
+          # 可选：智谱 BigModel 免费 CogView-3-Flash（按次免费）；配了密钥并把
+          # SHORTVIDEO_IMAGE_BACKEND 设为 cogview 时云端走此后端，脚本自动裁水印
+          BIGMODEL_API_KEY: ${{ secrets.BIGMODEL_API_KEY }}
           SHORTVIDEO_IMAGE_BACKEND: ${{ vars.SHORTVIDEO_IMAGE_BACKEND || 'cloudflare' }}
           LANG: C.UTF-8
           LC_ALL: C.UTF-8

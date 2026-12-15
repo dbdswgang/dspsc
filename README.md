@@ -193,6 +193,27 @@ GLM-Image 官方定价 **$0.015/张**，endpoint `https://api.z.ai/api/paas/v4/i
 
 两种后端与 Cloudflare/HelloGen 一样，只影响分镜配图来源，不改变字幕/画幅/合规流程。
 
+### 可选：智谱 BigModel 免费 CogView-3-Flash（云端可用，自动裁水印）
+
+**智谱哪个文生图模型免费？—— `cogview-3-flash`**（官方模型页与定价页均标「免费」）。
+GLM-Image 虽然也在智谱旗下，但 API 是 $0.015/张，只有 image.z.ai 网页版免费。
+CogView-3-Flash 是官方常驻免费模型，按次计费为 0，无需信用卡。
+
+- 官方模型页：`https://docs.bigmodel.cn/cn/guide/models/free/cogview-3-flash`
+- API 文档：`https://docs.bigmodel.cn/api-reference/模型-api/图像生成`
+- endpoint：`POST https://open.bigmodel.cn/api/paas/v4/images/generations`，body `{"model":"cogview-3-flash","prompt":...,"size":"1024x1024"}`；返回 `data[0].url`（30 天有效）。
+
+**水印处理**：CogView-3-Flash 默认在右下角叠加「AI生成」显式水印。官方 `watermark_enabled=false` 只在控制台签过免责声明后生效，未签会被静默忽略。因此脚本**默认直接裁掉图片底部 10%**，再按 16:9 偏左取景（保留「主体偏左、右侧留白」构图，顺带裁掉右侧水印残留）。已签声明的用户可设 `COGVIEW_NO_WATERMARK=1` 传官方去水印参数，并把 `COGVIEW_CROP_BOTTOM` 调小。
+
+用法：
+
+1. 在 `open.bigmodel.cn` 注册并创建 API Key，只放进环境变量 `BIGMODEL_API_KEY`（兼容 `ZHIPU_API_KEY`），不要写进代码或对话；
+2. 本地：`SHORTVIDEO_IMAGE_BACKEND=cogview python3 run_daily.py "出马民俗"`；
+3. 云端：仓库 Secrets 加 `BIGMODEL_API_KEY`，Variables 加 `SHORTVIDEO_IMAGE_BACKEND=cogview`（`daily.yml` 已把密钥传入流程）；
+4. 单张测试：`python scripts/cogview_gen.py "水墨画，金色莲花，右侧留白，无文字" --out _tmp/cog.jpg`（需先设密钥）。
+
+别名 `cogview-flash` / `zhipu` / `bigmodel` 都可用。缺密钥或某镜失败仍回退关键词背景并在信息卡如实标注，不中断成片。
+
 ## 依赖
 
 - Python 3.11、ffmpeg/ffprobe、**美人篆字体文件**（`data/字体/`，用户自备）
@@ -202,8 +223,10 @@ GLM-Image 官方定价 **$0.015/张**，endpoint `https://api.z.ai/api/paas/v4/i
   - `TTS_ENGINE=edge` + `TTS_VOICE`：使用 edge-tts 在线配音；默认离线 pyttsx3
   - `SHORTVIDEO_FONT_SEAL`：美人篆字体文件路径（否则自动扫描 data/字体/）
   - `SHORTVIDEO_ASPECT`：`16:9`（默认）或 `9:16`
-  - `SHORTVIDEO_IMAGE_BACKEND`：`cloudflare`（默认）/ `hellogen` / `zai`（网页免费）/ `zai-api`（官方付费）
+  - `SHORTVIDEO_IMAGE_BACKEND`：`cloudflare`（默认）/ `hellogen` / `zai`（网页免费）/ `zai-api`（官方付费）/ `cogview`（智谱免费，自动裁水印）
   - `ZAI_API_KEY`：官方 GLM-Image API 密钥（仅 `zai-api` 后端需要，付费；只放环境变量/Secrets）
+  - `BIGMODEL_API_KEY`：智谱开放平台 API Key（仅 `cogview` 后端需要，模型免费；只放环境变量/Secrets）
+  - `COGVIEW_CROP_BOTTOM`：底部水印裁切比例，默认 `0.10`；`COGVIEW_SIZE` 请求尺寸，默认 `1024x1024`
   - `FFMPEG_BIN` / `FFPROBE_BIN`：自定义 ffmpeg 可执行文件路径
   - `PYTHON_BIN`：手动指定 python.exe 完整路径（bat 脚本用，跳过 Store 占位程序）
 

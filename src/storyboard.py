@@ -17,6 +17,9 @@
     16:9 1728x960），需先运行 node scripts/zai_login.js 登录一次，仅本地可用。
   - zai-api：官方 Z.AI GLM-Image API（按量付费，$0.015/张），密钥从 ZAI_API_KEY
     环境变量读取，云端 Actions 也能用；出图尺寸 1728x960（16:9）。
+  - cogview（别名 cogview-flash / zhipu）：智谱 BigModel 官方免费模型
+    CogView-3-Flash，密钥从 BIGMODEL_API_KEY 读取，云端可用；返回图右下角
+    有「AI生成」水印，脚本裁掉底部 10% 后输出 16:9（官方去水印参数需签免责声明）。
 凭据缺失或出图失败时该镜返回 None，渲染回退到关键词背景，并在日志/信息卡
 如实标注，不伪造。
 """
@@ -218,6 +221,7 @@ def to_markdown(shots: list[dict], topic: str = "", title: str = "") -> str:
 
 
 _GEN_CACHE: object | None = None
+_COGVIEW_CACHE: object | None = None
 
 
 def _gen_module():
@@ -234,6 +238,20 @@ def _gen_module():
     return _GEN_CACHE
 
 
+def _cogview_module():
+    """复用智谱 CogView-3-Flash 生图 + 裁水印脚本。"""
+    global _COGVIEW_CACHE
+    if _COGVIEW_CACHE is None:
+        path = config.BASE / "scripts" / "cogview_gen.py"
+        spec = importlib.util.spec_from_file_location("_wb_cogview_gen", path)
+        if spec is None or spec.loader is None:
+            raise RuntimeError(f"无法加载生图脚本：{path}")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _COGVIEW_CACHE = mod
+    return _COGVIEW_CACHE
+
+
 def storyboard_enabled() -> bool:
     return os.environ.get("SHORTVIDEO_STORYBOARD", "on").strip().lower() not in (
         "off", "0", "false", "no"
@@ -241,11 +259,15 @@ def storyboard_enabled() -> bool:
 
 
 def image_backend() -> str:
-    """生图后端：cloudflare（默认）/ hellogen / zai(web) / zai-api。"""
+    """生图后端：cloudflare（默认）/ hellogen / zai(web) / zai-api / cogview。"""
     backend = os.environ.get("SHORTVIDEO_IMAGE_BACKEND", "cloudflare").strip().lower()
-    if backend == "zai-web":
-        return "zai"
-    return backend
+    aliases = {
+        "zai-web": "zai",
+        "cogview-flash": "cogview",
+        "zhipu": "cogview",
+        "bigmodel": "cogview",
+    }
+    return aliases.get(backend, backend)
 
 
 def _gen_with_hellogen(prompt: str, out: Path, timeout: int = 150) -> None:
@@ -324,7 +346,8 @@ def generate_images(
 
     backend = image_backend()
     local_web = backend in ("hellogen", "zai")
-    gen = None if local_web else _gen_module()
+    gen = None if local_web or backend == "cogview" else _gen_module()
+    cog = _cogview_module() if backend == "cogview" else None
     ok = 0
     for shot in shots:
         out = out_dir / f"shot_{shot['编号']}.jpg"
@@ -338,6 +361,10 @@ def generate_images(
             elif backend == "zai-api":
                 # Z.AI 官方 API：1728x960 本身就是 16:9
                 _gen_with_zai_api(shot["文生图提示词"], out)
+            elif backend == "cogview":
+                # 智谱免费 CogView-3-Flash：先裁底部水印，再输出 16:9
+                raw = cog.generate(shot["文生图提示词"])
+                cog.crop_watermark_to_16_9(raw, out)
             else:
                 jpeg = gen.generate(shot["文生图提示词"], steps)
                 gen.to_16_9(jpeg, out)
@@ -349,6 +376,7 @@ def generate_images(
         "hellogen": "HelloGen水墨风",
         "zai": "image.z.ai GLM-Image",
         "zai-api": "Z.AI GLM-Image API",
+        "cogview": "智谱CogView-3-Flash（已裁水印）",
     }
     backend_label = labels.get(backend, "Cloudflare")
     source = f"分镜配图 {ok}/{len(shots)} 张（{backend_label}，按编号顺序）"
