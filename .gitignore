@@ -28,3 +28,4 @@ scripts/.hellogen-state.json
 scripts/.zai-state.json
 # 临时分析文件
 _tmp/
+_preview/

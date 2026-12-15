@@ -10,18 +10,23 @@
 渲染时按 index 取图，因此合成不会错位。
 
 配图后端可切换（环境变量 SHORTVIDEO_IMAGE_BACKEND）：
-  - cloudflare（默认）：复用 scripts/gen_background.py，免费 API、云端可用、稳定。
+  - auto（默认）：优先级降级链 HelloGen → image.z.ai → 智谱CogView → Cloudflare。
+    每张分镜按顺序尝试，第一个成功的后端胜出；该后端失效（登录态/密钥问题、
+    连续失败）即在本次运行内熔断，后续镜直接交给下一后端。最终仍失败才回退背景。
   - hellogen：网页自动化调用 HelloGen 免费 Z-Image Turbo（水墨画质更好），
-    需先运行 node scripts/hellogen_login.js 登录一次，且仅本地可用（依赖登录态+Chrome）。
+    本地可用（依赖登录态+Chrome，登录态失效由 auth_guard 自动续期/弹窗重登）。
   - zai / zai-web：复用 image.z.ai 网页登录态直接调其生成接口（GLM-Image，
-    16:9 1728x960），需先运行 node scripts/zai_login.js 登录一次，仅本地可用。
+    16:9 1728x960），仅本地可用；登录态失效会自动弹 Chrome 登录一次。
   - zai-api：官方 Z.AI GLM-Image API（按量付费，$0.015/张），密钥从 ZAI_API_KEY
     环境变量读取，云端 Actions 也能用；出图尺寸 1728x960（16:9）。
   - cogview（别名 cogview-flash / zhipu）：智谱 BigModel 官方免费模型
     CogView-3-Flash，密钥从 BIGMODEL_API_KEY 读取，云端可用；返回图右下角
     有「AI生成」水印，脚本裁掉底部 10% 后输出 16:9（官方去水印参数需签免责声明）。
-凭据缺失或出图失败时该镜返回 None，渲染回退到关键词背景，并在日志/信息卡
-如实标注，不伪造。
+  - cloudflare：免费 API、云端可用，作为最后的兜底。
+可用 SHORTVIDEO_IMAGE_CHAIN 覆盖链顺序（逗号分隔，如 "hellogen,zai,cogview,cloudflare"）。
+设为某个具体后端名则只用该后端（不降级）。
+凭据缺失或全部后端出图失败时该镜返回 None，渲染回退到关键词背景，并在日志/
+信息卡如实标注，不伪造。
 """
 from __future__ import annotations
 
@@ -259,15 +264,118 @@ def storyboard_enabled() -> bool:
 
 
 def image_backend() -> str:
-    """生图后端：cloudflare（默认）/ hellogen / zai(web) / zai-api / cogview。"""
-    backend = os.environ.get("SHORTVIDEO_IMAGE_BACKEND", "cloudflare").strip().lower()
+    """生图后端：auto（默认降级链）/ hellogen / zai(web) / zai-api / cogview / cloudflare。"""
+    backend = os.environ.get("SHORTVIDEO_IMAGE_BACKEND", "auto").strip().lower()
     aliases = {
         "zai-web": "zai",
         "cogview-flash": "cogview",
         "zhipu": "cogview",
         "bigmodel": "cogview",
+        "fallback": "auto",
+        "priority": "auto",
     }
     return aliases.get(backend, backend)
+
+
+# 优先级降级链：HelloGen → image.z.ai → 智谱CogView → Cloudflare（最后兜底）
+DEFAULT_CHAIN = ("hellogen", "zai", "cogview", "cloudflare")
+BACKEND_LABELS = {
+    "hellogen": "HelloGen水墨风",
+    "zai": "image.z.ai GLM-Image",
+    "zai-api": "Z.AI GLM-Image API",
+    "cogview": "智谱CogView-3-Flash（已裁水印）",
+    "cloudflare": "Cloudflare",
+}
+# 出现这些字样视为「后端已失效」，立即熔断，剩余镜不再重试它。
+# 注意：不能只匹配「登录态」——成功日志里也有「登录态有效」，会误熔断。
+FATAL_HINTS = (
+    "invalid access token", "http 401", "http 403", "code\":401", "code\":403",
+    "api key", "缺少 bigmodel", "缺少 zai_api_key", "额度不足",
+    "insufficient", "quota", "auth_fail", "等待登录超时",
+)
+# 「登录态」相关：必须与失效语义同时出现才算致命（排除「登录态有效」这类成功日志）
+LOGIN_FAIL_HINTS = ("缺少", "失效", "过期", "未找到", "请先运行", "重新登录", "无效")
+
+
+def _is_fatal(exc: Exception) -> bool:
+    msg = f"{type(exc).__name__} {exc}".lower()
+    if any(hint in msg for hint in FATAL_HINTS):
+        return True
+    if "登录态" in msg and any(hint in msg for hint in LOGIN_FAIL_HINTS):
+        return True
+    return False
+# 非致命错误连续失败达到该次数也熔断（避免某后端整体不可用时每张都等超时）
+MAX_CONSECUTIVE_FAILS = 2
+
+
+def backend_chain() -> list[str]:
+    """返回本次运行的后端尝试顺序。显式指定单一后端时只返回它（不降级）。"""
+    backend = image_backend()
+    if backend != "auto":
+        return [backend]
+    raw = os.environ.get("SHORTVIDEO_IMAGE_CHAIN", "").strip()
+    if raw:
+        chain = [x.strip().lower() for x in raw.split(",") if x.strip()]
+        # 过滤未知后端，保证链里都是可识别的名字
+        chain = [b for b in chain if b in BACKEND_LABELS]
+        if chain:
+            return chain
+    return list(DEFAULT_CHAIN)
+
+
+def _backend_ready(backend: str) -> tuple[bool, str]:
+    """开跑前快速判断后端凭据/登录态是否就位，避免每张图都做无效尝试。"""
+    if backend in ("hellogen", "zai"):
+        name = ".hellogen-state.json" if backend == "hellogen" else ".zai-state.json"
+        script = "hellogen_gen.js" if backend == "hellogen" else "zai_gen.js"
+        if not (config.BASE / "scripts" / script).exists():
+            return False, "脚本不存在"
+        if not (config.BASE / "scripts" / name).exists():
+            # 不在此处直接判死：gen 脚本内 auth_guard 会自动续期/弹窗登录一次。
+            # 本地有 node_modules 才说明能跑网页自动化；否则（如云端 runner）跳过。
+            if not (config.BASE / "node_modules" / "playwright-core").exists():
+                return False, "无登录态且无本地浏览器环境"
+        return True, ""
+    if backend == "cogview":
+        if not (os.environ.get("BIGMODEL_API_KEY", "").strip()
+                or os.environ.get("ZHIPU_API_KEY", "").strip()):
+            return False, "缺少 BIGMODEL_API_KEY"
+        return True, ""
+    if backend == "zai-api":
+        if not os.environ.get("ZAI_API_KEY", "").strip():
+            return False, "缺少 ZAI_API_KEY"
+        return True, ""
+    if backend == "cloudflare":
+        if not (os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+                and os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()):
+            return False, "缺少 Cloudflare 凭据"
+        return True, ""
+    return False, f"未知后端 {backend}"
+
+
+def _run_node(cmd: list[str], timeout: int) -> subprocess.CompletedProcess:
+    """跑 node 出图脚本；把超时/启动失败转成清晰错误（不把整条命令/prompt 打进日志）。"""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        tail = ""
+        if exc.stderr:
+            tail = (exc.stderr.decode("utf-8", "ignore") if isinstance(exc.stderr, bytes)
+                    else exc.stderr).strip()[-240:]
+        raise RuntimeError(f"出图脚本超时（>{timeout}s，可能排队过久）：{tail}") from exc
+    except FileNotFoundError as exc:
+        raise RuntimeError("找不到 node，请先安装 Node.js") from exc
+
+
+def _tail(proc: subprocess.CompletedProcess, limit: int = 300) -> str:
+    """取错误尾部（开头常是无用的命令/prompt 回显），并去掉 node 的 TLS 警告。"""
+    text = (proc.stderr or proc.stdout or "").strip()
+    text = "\n".join(
+        line for line in text.splitlines()
+        if "NODE_TLS_REJECT_UNAUTHORIZED" not in line
+        and "trace-warnings" not in line
+    ).strip()
+    return text[-limit:] or f"进程退出码 {proc.returncode}，无错误输出"
 
 
 def _gen_with_hellogen(prompt: str, out: Path, timeout: int = 150) -> None:
@@ -279,10 +387,10 @@ def _gen_with_hellogen(prompt: str, out: Path, timeout: int = 150) -> None:
     if not state.exists():
         raise RuntimeError("缺少 HelloGen 登录态，请先运行：node scripts/hellogen_login.js")
     cmd = ["node", str(script), prompt, "--out", str(out), "--aspect", "16:9", "--timeout", str(timeout)]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 60)
+    proc = _run_node(cmd, timeout + 60)
     # 脚本成功时 stdout 输出 JSON {"ok":true,...}
     if proc.returncode != 0 or '"ok":true' not in proc.stdout.replace(" ", ""):
-        raise RuntimeError(f"HelloGen 出图失败：{(proc.stderr or proc.stdout).strip()[:300]}")
+        raise RuntimeError(f"HelloGen 出图失败：{_tail(proc)}")
 
 
 def _gen_with_zai_web(prompt: str, out: Path, timeout: int = 150) -> None:
@@ -295,9 +403,9 @@ def _gen_with_zai_web(prompt: str, out: Path, timeout: int = 150) -> None:
         raise RuntimeError("缺少 image.z.ai 登录态，请先运行：node scripts/zai_login.js")
     # --api：直接调已抓包确认的站内生成接口，比模拟点击更稳、更快
     cmd = ["node", str(script), prompt, "--out", str(out), "--aspect", "16:9", "--api", "--timeout", str(timeout)]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 60)
+    proc = _run_node(cmd, timeout + 60)
     if proc.returncode != 0 or '"ok":true' not in proc.stdout.replace(" ", ""):
-        raise RuntimeError(f"image.z.ai 出图失败：{(proc.stderr or proc.stdout).strip()[:300]}")
+        raise RuntimeError(f"image.z.ai 出图失败：{_tail(proc)}")
 
 
 def _gen_with_zai_api(prompt: str, out: Path, timeout: int = 120) -> None:
@@ -331,53 +439,97 @@ def _gen_with_zai_api(prompt: str, out: Path, timeout: int = 120) -> None:
     out.write_bytes(img_bytes)
 
 
+def _generate_one(backend: str, prompt: str, out: Path, steps: int) -> None:
+    """用指定后端生成单张图并落到 out（16:9）。失败抛异常，由上层决定降级。"""
+    if backend == "hellogen":
+        # HelloGen 脚本直接输出 1280x720 的 16:9 图
+        _gen_with_hellogen(prompt, out)
+    elif backend == "zai":
+        # image.z.ai 网页版：脚本按 16:9 出图
+        _gen_with_zai_web(prompt, out)
+    elif backend == "zai-api":
+        # Z.AI 官方 API：1728x960 本身就是 16:9
+        _gen_with_zai_api(prompt, out)
+    elif backend == "cogview":
+        # 智谱免费 CogView-3-Flash：先裁底部水印，再输出 16:9
+        cog = _cogview_module()
+        raw = cog.generate(prompt)
+        cog.crop_watermark_to_16_9(raw, out)
+    elif backend == "cloudflare":
+        gen = _gen_module()
+        jpeg = gen.generate(prompt, steps)
+        gen.to_16_9(jpeg, out)
+    else:
+        raise RuntimeError(f"未知后端 {backend}")
+
+
 def generate_images(
     shots: list[dict], out_dir: Path, steps: int = 4
 ) -> tuple[list[Path | None], str]:
-    """按分镜编号顺序生成配图。
+    """按分镜编号顺序生成配图，按优先级链自动降级。
 
-    返回 (图片路径列表, 来源说明)。列表长度 == 分镜数；失败的镜为 None，
-    由渲染层回退到关键词背景。顺序由 shot['编号'] 保证，不 shuffling。
+    每张图依次尝试链中后端，第一个成功者胜出；失败后端在本次运行内熔断
+    （凭据问题立即熔断，其他错误连续失败 MAX_CONSECUTIVE_FAILS 次熔断）。
+    返回 (图片路径列表, 来源说明)。列表长度 == 分镜数；全部后端都失败的镜为
+    None，由渲染层回退到关键词背景。顺序由 shot['编号'] 保证，不 shuffling。
     """
     out_dir.mkdir(parents=True, exist_ok=True)
     results: list[Path | None] = [None] * len(shots)
     if not shots:
         return results, "未启用分镜配图"
 
-    backend = image_backend()
-    local_web = backend in ("hellogen", "zai")
-    gen = None if local_web or backend == "cogview" else _gen_module()
-    cog = _cogview_module() if backend == "cogview" else None
+    chain = backend_chain()
+    active: list[str] = []
+    for backend in chain:
+        ready, reason = _backend_ready(backend)
+        if ready:
+            active.append(backend)
+        else:
+            print(f"[info] 后端 {backend} 不可用，本次跳过：{reason}")
+    if not active:
+        return results, "分镜配图 0 张（所有后端均不可用，回退关键词背景）"
+
+    disabled: dict[str, str] = {}
+    consecutive: dict[str, int] = {b: 0 for b in active}
+    used: dict[str, int] = {b: 0 for b in active}
     ok = 0
+
     for shot in shots:
+        idx = int(shot["编号"]) - 1
         out = out_dir / f"shot_{shot['编号']}.jpg"
-        try:
-            if backend == "hellogen":
-                # HelloGen 脚本直接输出 1280x720 的 16:9 图
-                _gen_with_hellogen(shot["文生图提示词"], out)
-            elif backend == "zai":
-                # image.z.ai 网页版：脚本按 16:9 出图
-                _gen_with_zai_web(shot["文生图提示词"], out)
-            elif backend == "zai-api":
-                # Z.AI 官方 API：1728x960 本身就是 16:9
-                _gen_with_zai_api(shot["文生图提示词"], out)
-            elif backend == "cogview":
-                # 智谱免费 CogView-3-Flash：先裁底部水印，再输出 16:9
-                raw = cog.generate(shot["文生图提示词"])
-                cog.crop_watermark_to_16_9(raw, out)
-            else:
-                jpeg = gen.generate(shot["文生图提示词"], steps)
-                gen.to_16_9(jpeg, out)
-            results[int(shot["编号"]) - 1] = out
+        prompt = shot["文生图提示词"]
+        for backend in list(active):  # 用快照遍历，允许循环内熔断移除
+            if backend in disabled:
+                continue
+            try:
+                _generate_one(backend, prompt, out, steps)
+            except Exception as exc:
+                consecutive[backend] += 1
+                fatal = _is_fatal(exc)
+                reason = str(exc).strip()[:160]
+                if fatal or consecutive[backend] >= MAX_CONSECUTIVE_FAILS:
+                    disabled[backend] = reason
+                    active.remove(backend)
+                    print(f"[warn] 后端 {backend} 已熔断（{'凭据/登录失效' if fatal else '连续失败'}）：{reason}")
+                else:
+                    print(f"[warn] 分镜 {shot['编号']} 后端 {backend} 出图失败，尝试下一后端：{reason}")
+                continue
+            consecutive[backend] = 0
+            used[backend] += 1
+            results[idx] = out
             ok += 1
-        except Exception as exc:  # 单镜失败不影响其余镜，但如实记录
-            print(f"[warn] 分镜 {shot['编号']} 配图失败（后端 {backend}），回退背景：{exc}")
-    labels = {
-        "hellogen": "HelloGen水墨风",
-        "zai": "image.z.ai GLM-Image",
-        "zai-api": "Z.AI GLM-Image API",
-        "cogview": "智谱CogView-3-Flash（已裁水印）",
-    }
-    backend_label = labels.get(backend, "Cloudflare")
-    source = f"分镜配图 {ok}/{len(shots)} 张（{backend_label}，按编号顺序）"
+            print(f"[info] 分镜 {shot['编号']} 配图来自 {BACKEND_LABELS.get(backend, backend)}")
+            break  # 第一个成功的后端胜出
+        else:
+            print(f"[warn] 分镜 {shot['编号']} 所有可用后端均失败，回退关键词背景")
+
+    detail = " → ".join(
+        f"{BACKEND_LABELS.get(b, b)} {used[b]}" for b in chain if used.get(b)
+    ) or "无"
+    label = "优先级链" if image_backend() == "auto" else "指定后端"
+    source = f"分镜配图 {ok}/{len(shots)} 张（{label}：{detail}，按编号顺序）"
+    if disabled:
+        source += "；熔断：" + "、".join(
+            f"{BACKEND_LABELS.get(b, b)}" for b in disabled
+        )
     return results, source

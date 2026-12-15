@@ -139,13 +139,29 @@ python scripts/gen_background.py "..." --out data/素材/背景/自定义.jpg
 ## 逐句分镜配图（默认开启）
 
 成片流程在配音后、画面前插入一步分镜：把每个字幕帧转成水墨风分镜（编号/情绪/景别/象征物/完整提示词），
-再按编号顺序用 Cloudflare 免费文生图生成配图。分镜表在成片目录的 `分镜提示词.md` / `.json`，可人工审核。
+再按编号顺序生成配图。分镜表在成片目录的 `分镜提示词.md` / `.json`，可人工审核。
 
 - **严格保序**：分镜直接由字幕帧生成，配图按 `shot_001…` 编号，画面帧 i 用配图 i，视频片段也按帧序拼接，不会乱。
 - **风格统一**：固定「中国水墨画 + 宣纸质感 + 大面积留白」，主体偏左、右侧留白给字幕；负面词排除神像/恐怖/血腥/文字，符合风控。
 - **开关**：默认开。设 `SHORTVIDEO_STORYBOARD=off` 关闭（回到关键词背景）；`SHORTVIDEO_STORYBOARD_STEPS` 调步数（默认 4）。
-- **凭据**：用上面同一组 `CLOUDFLARE_*` 密钥。没配或某镜出图失败时，该镜自动回退关键词背景，成片不中断，并在信息卡如实标注配图数。
-- **云端**：`daily.yml` 已把这两个 Secret 传给主流程，云端出片同样自动生成分镜配图。
+- **凭据**：按下述优先级链取对应凭据；全部后端都不可用时，该镜回退关键词背景，成片不中断，并在信息卡如实标注配图数。
+
+#### 出图优先级（默认）
+
+默认按下面顺序为每张分镜图尝试，**第一个成功的后端胜出**：
+
+| 顺序 | 后端 | 画质 | 环境 | 凭据 |
+|---|---|---|---|---|
+| 1 | HelloGen（Z-Image Turbo） | 最好（宣纸水墨） | 仅本地 | 本机 Chrome 登录态（可自动续期/重登） |
+| 2 | image.z.ai（GLM-Image 网页版） | 好 | 仅本地 | 本机 Chrome 登录态（失效弹窗登录一次） |
+| 3 | 智谱 CogView-3-Flash | 一般（实测画面易跑偏） | 本地+云端 | `BIGMODEL_API_KEY`（免费，自动裁水印） |
+| 4 | Cloudflare | 一般（偶有瑕疵） | 本地+云端 | `CLOUDFLARE_*`（免费，最后兜底） |
+
+- 某后端**登录态/密钥失效**会立即熔断，本次运行内后续镜不再重试它；其他错误连续失败 2 次也熔断，避免 26 张图反复等超时。
+- 云端 Actions 没有本地登录态，会自动跳过前两个，走 CogView → Cloudflare。
+- 想改顺序：设 `SHORTVIDEO_IMAGE_CHAIN=hellogen,zai,cogview,cloudflare`（逗号分隔，只写需要的）。
+- 想只用某一个：设 `SHORTVIDEO_IMAGE_BACKEND=hellogen`（或 `zai`/`cogview`/`cloudflare`/`zai-api`），此时不降级。
+- 信息卡「背景来源」会如实写明各后端实际出图张数与熔断情况。
 
 ### 可选：换用 HelloGen 水墨风后端（画质更好，仅本地）
 
@@ -227,7 +243,8 @@ CogView-3-Flash 是官方常驻免费模型，按次计费为 0，无需信用�
   - `TTS_ENGINE=edge` + `TTS_VOICE`：使用 edge-tts 在线配音；默认离线 pyttsx3
   - `SHORTVIDEO_FONT_SEAL`：美人篆字体文件路径（否则自动扫描 data/字体/）
   - `SHORTVIDEO_ASPECT`：`16:9`（默认）或 `9:16`
-  - `SHORTVIDEO_IMAGE_BACKEND`：`cloudflare`（默认）/ `hellogen` / `zai`（网页免费）/ `zai-api`（官方付费）/ `cogview`（智谱免费，自动裁水印）
+  - `SHORTVIDEO_IMAGE_BACKEND`：`auto`（默认，优先级链 HelloGen→image.z.ai→智谱→Cloudflare）/ `hellogen` / `zai`（网页免费）/ `zai-api`（官方付费）/ `cogview`（智谱免费，自动裁水印）/ `cloudflare`（单独指定则不降级）
+  - `SHORTVIDEO_IMAGE_CHAIN`：自定义优先级顺序，逗号分隔，如 `hellogen,zai,cogview,cloudflare`（仅 `auto` 模式生效）
   - `ZAI_API_KEY`：官方 GLM-Image API 密钥（仅 `zai-api` 后端需要，付费；只放环境变量/Secrets）
   - `BIGMODEL_API_KEY`：智谱开放平台 API Key（仅 `cogview` 后端需要，模型免费；只放环境变量/Secrets）
   - `COGVIEW_CROP_BOTTOM`：底部水印裁切比例，默认 `0.10`；`COGVIEW_SIZE` 请求尺寸，默认 `1024x1024`
