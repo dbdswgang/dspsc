@@ -19,6 +19,7 @@
 const { chromium } = require('playwright-core');
 const fs = require('fs');
 const path = require('path');
+const authGuard = require('./auth_guard');
 
 const BASE = path.resolve(__dirname, '..');
 const STATE_PATH = path.join(__dirname, '.hellogen-state.json');
@@ -45,8 +46,11 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (!args.prompt) { console.error('用法: node scripts/hellogen_gen.js "画面描述" --out <路径>'); process.exit(2); }
   if (!args.out) { console.error('请用 --out 指定输出路径'); process.exit(2); }
-  if (!fs.existsSync(STATE_PATH)) {
-    console.error('缺少登录态：请先运行 node scripts/hellogen_login.js 登录一次');
+  // 登录态自愈：先静默续期（refresh token），失败则自动弹窗重登。
+  // 这样即使 access token 掉了也不用手动跑 hellogen_login.js。
+  const authOk = await authGuard.ensure('hellogen', STATE_PATH);
+  if (!authOk) {
+    console.error('GEN_FAIL: 登录未完成，无法出图');
     process.exit(3);
   }
 

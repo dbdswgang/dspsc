@@ -161,7 +161,7 @@ Cloudflare 免费模型画质偏写实、偶有瑕疵。想要更地道的中国
 
 限制（务必了解）：
 - **仅本地可用**：依赖你的登录态 + Chrome，GitHub Actions 云端无法复用（仍走 Cloudflare）。
-- **登录态会过期**：失效后重跑登录脚本即可。
+- **登录态自动续期**：HelloGen 登录态带长期 `hg_refresh`，出图前 `scripts/auth_guard.js` 会无头打开页面让前端静默换发新 token 并回写登录态，**无需手动重登**；只有 refresh 也过期（或首次使用）才自动弹 Chrome 请你登录一次。手动检查：`node scripts/auth_guard.js hellogen`。
 - **灰色方案**：模拟真人操作网页、依赖对方前端结构，HelloGen 改版/加验证码就可能失效；服务条款禁止"用自动化规避限制"，批量出图有被限流/封号风险，请自行权衡。
 - 免费账号每天有少量额度且会排队；出图失败的单镜仍会回退背景，成片不中断。
 
@@ -184,6 +184,8 @@ Cloudflare 免费模型画质偏写实、偶有瑕疵。想要更地道的中国
 已抓包确认站内接口：`POST /api/proxy/images/generate`，body `{"prompt":...,"ratio":"16:9","resolution":"1K","rm_label_watermark":true}`，返回 1728×960 图。脚本默认走这个接口（`--api`）；不带 `--api` 则回退为模拟点击。站点返回的 OSS 签名链接常返回 403，脚本会自动改走网站自己的 `_next/image` 图片代理下载（实测可用）。
 
 限制：和 HelloGen 一样依赖登录态 + 本机 Chrome，**GitHub Actions 云端无法复用**；网页改版/加验证码可能失效；免费额度与排队由网站决定，出图失败的单镜回退背景并在信息卡如实标注。
+
+**登录态自动处理**：出图前 `scripts/auth_guard.js` 会检查登录态——有效则直接用；失效则自动弹 Chrome 请你登录一次（image.z.ai 是 Google 账号，带验证码，无法无人值守自动登录），登录成功后自动保存登录态并继续出图，不用手动重跑登录脚本。手动检查：`node scripts/auth_guard.js zai`。
 
 **B. 官方 API（按量付费，云端也能用）**
 
