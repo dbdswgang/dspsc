@@ -16,7 +16,7 @@ from pathlib import Path
 
 from src import bgm, compose, config, content, hook, risk_control, script_prompt
 from src.compliance import check_compliance
-from src.visual import render_frames, split_sentences, write_srt
+from src.visual import FontMissingError, render_frames, split_sentences, write_srt
 
 
 class ShortVideoKit:
@@ -96,22 +96,30 @@ class ShortVideoKit:
         bgm_note = f" + BGM（{bgm_info['来源']}，音量 {bgm_info['音量']}）" if bgm_info.get("启用") else "（BGM 已关闭）"
         print(f"[3/6] 配音完成：{engine}{bgm_note}")
 
-        # 4) 画面 + 字幕烧录
+        # 4) 画面 + 字幕烧录（16:9 横屏 + 美人篆字幕 + 按文案匹配背景图）
         sentences = split_sentences(script)
         # 15 字短句合并成字幕帧，避免六板块稿帧数暴涨（画面与字幕同步）
         frame_texts = script_prompt.group_sentences(sentences)
-        frames = render_frames(title, frame_texts, work / "frames", account=config.ACCOUNT)
+        try:
+            frames, bg_source = render_frames(
+                title, frame_texts, work / "frames",
+                account=config.ACCOUNT, topic=topic,
+            )
+        except FontMissingError as exc:
+            raise RuntimeError(f"画面生成失败（卡在第 4 步字幕字体）：{exc}") from exc
         per = duration / max(len(frame_texts), 1)
         write_srt(frame_texts, [per] * len(frame_texts), out_dir / "字幕.srt")
         shutil.copy(wav, out_dir / "配音.wav")
         print(f"[4/6] 画面与字幕完成：{len(frames)} 帧，音频 {duration:.1f}s")
+        print(f"      画幅：{config.ASPECT}（{config.VIDEO_WIDTH}x{config.VIDEO_HEIGHT}）"
+              f" / 字幕字体：美人篆 / 背景来源：{bg_source}")
 
-        # 5) 合成竖屏成片
+        # 5) 合成 16:9 成片
         video = out_dir / "video.mp4"
         try:
             real_duration = compose.compose(frames, mixed_audio, video, duration)
         except compose.ComposeError as exc:
-            raise RuntimeError(f"合成失败（卡在第 5 步竖屏成片）：{exc}") from exc
+            raise RuntimeError(f"合成失败（卡在第 5 步成片合成）：{exc}") from exc
         print(f"[5/6] 成片完成：{video}")
 
         # 6) 发布信息卡（仅物料信息，不含任何自动发布代码）
@@ -127,6 +135,9 @@ class ShortVideoKit:
             "视频时长秒": round(real_duration, 2),
             "成片相对路径": str(video.relative_to(self.base)).replace("\\", "/"),
             "字幕文件": "字幕.srt",
+            "画幅": f"{config.ASPECT}（{config.VIDEO_WIDTH}x{config.VIDEO_HEIGHT}）",
+            "字幕字体": "美人篆",
+            "背景来源": bg_source,
             "配音引擎": engine,
             "BGM": bgm_info,
             "账号名": config.ACCOUNT,

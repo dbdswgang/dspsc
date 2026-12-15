@@ -49,6 +49,22 @@ jobs:
       - name: 安装 Python 依赖
         run: $PY -m pip install --upgrade pip && $PY -m pip install -r requirements.txt
 
+      # 美人篆是付费商用字体，不随仓库分发。云端出片需在 Secrets 里配
+      # FONT_SEAL_URL（字体 .ttf 直链，须有合法授权）；未配置则字幕步骤会明确报错，
+      # 工作流不会改用其他字体。
+      - name: 准备美人篆字体（可选）
+        env:
+          FONT_SEAL_URL: ${{ secrets.FONT_SEAL_URL }}
+        run: |
+          mkdir -p data/字体
+          if [ -n "$FONT_SEAL_URL" ]; then
+            curl -fsSL "$FONT_SEAL_URL" -o data/字体/meiren.ttf \
+              && echo "已下载美人篆字体（data/字体/meiren.ttf）" \
+              || { echo "::error::字体下载失败，请检查 FONT_SEAL_URL"; exit 1; }
+          else
+            echo "::warning::未配置 FONT_SEAL_URL，云端无美人篆字体，字幕步骤会明确报错；请配置字体直链后重跑。"
+          fi
+
       - name: 生成成片（可选大模型写稿，未配置则用内置模板）
         env:
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}

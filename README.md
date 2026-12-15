@@ -1,6 +1,6 @@
 # 玄学科普短视频自动生成工作流
 
-自动完成：选题 → 标题 → 口播稿 → AI 配音 → 素材混剪 → 字幕 → 竖屏成片 → 发布物料，
+自动完成：选题 → 标题 → 口播稿 → AI 配音 → 素材混剪 → 字幕 → **16:9 横屏成片（美人篆字幕 + 按文案匹配背景图）** → 发布物料，
 并生成「发布信息卡」。**只做生成 + 人工审核 + 官方定时发布引导，绝无程序化自动发布代码。**
 
 ## 云端仓库
@@ -95,13 +95,21 @@ SHORTVIDEO_TOPIC_SOURCE=library python run_daily.py  # 回退到旧选题库轮�
 - **音量**：`BGM_VOLUME=0.12`（默认，配音清晰优先），范围 0–1；`SHORTVIDEO_BGM=off` 可关闭。
 - 混音时 BGM 循环至配音长度，成片时长不受影响；原始配音仍保留在成片目录的 `配音.wav`。
 
+## 画幅、字幕字体与背景图
+
+- **画幅**：默认 16:9 横屏（1920×1080）。设 `SHORTVIDEO_ASPECT=9:16` 可切回竖屏（1080×1920）。标题/正文/字幕排版会随画幅自动调整。
+- **字幕字体**：只使用**美人篆**（Aa字库付费商用字体，请自行确认授权）。把字体文件放进 `data/字体/`（文件名含「美人篆」或 `meiren`）即自动加载；或设 `SHORTVIDEO_FONT_SEAL` 指定路径。**找不到字体时明确报错，不用任何替代字体**。字体文件已被 `.gitignore` 忽略，不随仓库分发。详见 `data/字体/字体授权说明.md`。
+  - **云端定时出片**：需在 GitHub 仓库 Secrets 里配 `FONT_SEAL_URL`（你有合法授权的美人篆 `.ttf` 直链），Actions 会下载到 `data/字体/meiren.ttf`；未配置则字幕步骤明确报错，不会改用其他字体。本地运行不受影响（字体在 `data/字体/`）。
+- **背景图**：`data/素材/背景/` 下按主题分文件夹（节气历法/出马民俗/命理八字/风水家居/梦境解梦/易卦术数/修身心性）。工作流统计文案关键词，自动匹配对应主题的背景图；你只需把免费网站下载的图放进对应文件夹即可，无需改代码。无素材时回退渐变底色。详见 `data/素材/背景/README.md`。
+
 ## 依赖
 
-- Python 3.11、ffmpeg/ffprobe、中文字体（默认 Noto Sans CJK）
+- Python 3.11、ffmpeg/ffprobe、**美人篆字体文件**（`data/字体/`，用户自备）
 - 环境变量（可选，均非必需）：
   - `LLM_API_KEY` / `LLM_API_ENDPOINT` / `LLM_MODEL`：大模型写稿，不配用内置模板
   - `TTS_ENGINE=edge` + `TTS_VOICE`：使用 edge-tts 在线配音；默认离线 pyttsx3
-  - `SHORTVIDEO_FONT` / `SHORTVIDEO_FONT_BOLD`：自定义中文字体路径
+  - `SHORTVIDEO_FONT_SEAL`：美人篆字体文件路径（否则自动扫描 data/字体/）
+  - `SHORTVIDEO_ASPECT`：`16:9`（默认）或 `9:16`
   - `FFMPEG_BIN` / `FFPROBE_BIN`：自定义 ffmpeg 可执行文件路径
   - `PYTHON_BIN`：手动指定 python.exe 完整路径（bat 脚本用，跳过 Store 占位程序）
 

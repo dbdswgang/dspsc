@@ -17,23 +17,29 @@ PENDING_DIR = OUTPUT_ROOT / "待审核"
 TOPICS_MD = DATA / "选题库.md"
 SCRIPTS_MD = DATA / "口播稿库.md"
 TEMPLATES_JSON = DATA / "templates.json"
+FONT_DIR = DATA / "字体"
+BACKGROUND_DIR = DATA / "素材" / "背景"
 
 # 账号名：默认「三生静心」，可用环境变量 SHORTVIDEO_ACCOUNT 覆盖
 ACCOUNT = os.environ.get("SHORTVIDEO_ACCOUNT", "三生静心")
 
-# 竖屏 9:16 参数
-VIDEO_WIDTH = 1080
-VIDEO_HEIGHT = 1920
+# 画幅：16:9 横屏（默认），可用 SHORTVIDEO_ASPECT=9:16 切回竖屏
+ASPECT = os.environ.get("SHORTVIDEO_ASPECT", "16:9")
+if ASPECT == "9:16":
+    VIDEO_WIDTH, VIDEO_HEIGHT = 1080, 1920
+else:
+    VIDEO_WIDTH, VIDEO_HEIGHT = 1920, 1080
 FPS = 30
 
 
 def ensure_dirs() -> None:
     PENDING_DIR.mkdir(parents=True, exist_ok=True)
     DATA.mkdir(parents=True, exist_ok=True)
+    BACKGROUND_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def resolve_font(bold: bool = False) -> str | None:
-    """返回中文字体文件路径。
+    """返回正文/标题中文字体路径（非篆体）。
 
     优先读取环境变量 SHORTVIDEO_FONT / SHORTVIDEO_FONT_BOLD，
     再回退到常见系统字体（Windows 微软雅黑 / Linux Noto CJK）。
@@ -61,6 +67,28 @@ def resolve_font(bold: bool = False) -> str | None:
     for c in candidates:
         if Path(c).exists():
             return c
+    return None
+
+
+def resolve_seal_font() -> str | None:
+    """返回「美人篆」字体路径；找不到返回 None，由调用方明确报错。
+
+    本项目字幕/标题只使用美人篆，不使用任何替代字体。
+    查找顺序：
+      1. 环境变量 SHORTVIDEO_FONT_SEAL 指定的路径
+      2. data/字体/ 下文件名含「美人篆」或 meiren 的 ttf/otf/ttc
+    找不到返回 None —— 调用方必须报错，禁止静默降级。
+    """
+    env_val = os.environ.get("SHORTVIDEO_FONT_SEAL")
+    if env_val and Path(env_val).exists():
+        return env_val
+
+    if FONT_DIR.exists():
+        for pattern in ("*.ttf", "*.otf", "*.ttc"):
+            for f in sorted(FONT_DIR.glob(pattern)):
+                name = f.name.lower()
+                if "美人篆" in f.name or "meiren" in name:
+                    return str(f)
     return None
 
 

@@ -10,6 +10,10 @@ venv/
 *.key
 .env
 GH_TOKEN*
+# 付费字体文件（用户自备，不随仓库分发；目录结构与说明仍入库）
+data/字体/*.ttf
+data/字体/*.otf
+data/字体/*.ttc
 # 本机生成的任务计划包装脚本（含本机绝对路径，每台机器运行时自动生成）
 _scheduled_run.bat
 # 系统文件
