@@ -125,21 +125,29 @@ def pick_background(text: str) -> tuple[Path | None, str]:
     if not best_theme or best_score == 0:
         return None, "渐变底色"
 
-    candidates: list[Path] = []
-    for sub in (base / best_theme, base):
-        if not sub.exists():
-            continue
-        for ext in IMAGE_EXTS:
-            candidates.extend(p for p in sub.glob(ext) if p.is_file())
-        if candidates:
-            break
-    if not candidates:
-        return None, "渐变底色"
-    return random.choice(candidates), best_theme
+    def _images_in(folder: Path) -> list[Path]:
+        found: list[Path] = []
+        if folder.exists():
+            for ext in IMAGE_EXTS:
+                found.extend(p for p in folder.glob(ext) if p.is_file())
+        return found
+
+    # 优先用主题专属图；没有则用根目录通用图（标注为「通用」）
+    themed = _images_in(base / best_theme)
+    if themed:
+        return random.choice(themed), best_theme
+    general = _images_in(base)
+    if general:
+        return random.choice(general), "通用背景"
+    return None, "渐变底色"
 
 
 def _load_background(path: Path, w: int, h: int, seed: int) -> Image.Image:
-    """载入背景图并裁剪铺满画幅，叠暗色蒙版保证字幕可读。"""
+    """载入背景图并裁剪铺满画幅，叠自适应暗色蒙版保证字幕可读。
+
+    亮色背景（如金色莲花）自动加深蒙版，暗色背景保持原样，
+    避免白字/金字与亮背景糊在一起。
+    """
     img = Image.open(path).convert("RGB")
     iw, ih = img.size
     scale = max(w / iw, h / ih)
@@ -147,13 +155,21 @@ def _load_background(path: Path, w: int, h: int, seed: int) -> Image.Image:
     img = img.resize((nw, nh), Image.LANCZOS)
     left, top = (nw - w) // 2, (nh - h) // 2
     img = img.crop((left, top, left + w, top + h))
-    # 暗化蒙版：顶部稍暗（标题）、底部更暗（字幕）
+
+    # 估算画面平均亮度：越亮，蒙版越深
+    thumb = img.resize((32, 32))
+    pixels = list(thumb.getdata())
+    avg_lum = sum(0.299 * r + 0.587 * g + 0.114 * b for r, g, b in pixels) / len(pixels)
+    extra = int(max(0, (avg_lum - 90)) * 0.9)  # 亮度>90 开始加深，最多约 150
+    extra = min(extra, 150)
+
+    # 暗化蒙版：顶部稍暗（标题）、底部更暗（字幕条上方），叠加亮度自适应增量
     overlay = Image.new("L", (w, h), 0)
     od = ImageDraw.Draw(overlay)
     for y in range(h):
         t = y / max(h - 1, 1)
-        alpha = int(90 + 70 * t)
-        od.line((0, y, w, y), fill=alpha)
+        alpha = int(90 + 70 * t) + extra
+        od.line((0, y, w, y), fill=min(alpha, 235))
     black = Image.new("RGB", (w, h), (0, 0, 0))
     return Image.composite(black, img, overlay)
 
@@ -213,25 +229,32 @@ def render_frames(
                 draw.text((w - 90 - tw2, 122), tag, font=_fallback_font(26),
                           fill=(180, 190, 215))
 
-            # 中部正文（当前分句），居中偏上
-            body_lines = _wrap(draw, sentence, body_font, w - 180)[:3]
-            body_y = int(h * 0.34)
-            for line in body_lines:
-                lw = draw.textlength(line, font=body_font)
-                draw.text(((w - lw) / 2, body_y), line, font=body_font,
-                          fill=(245, 245, 250), stroke_width=2, stroke_fill=(0, 0, 0))
-                body_y += 86
-
-            # 底部字幕条（美人篆，烧录）
-            bar_top = h - 220
-            draw.rectangle((0, bar_top, w, h), fill=(0, 0, 0))
-            sub_lines = _wrap(draw, sentence, sub_font, w - 100)[:2]
-            sy = bar_top + 32
+            # 唯一字幕：中部偏下大字（美人篆，白色+深色描边，适应亮背景）
+            # 不使用底部黑条，让背景图完整露出
+            sub_lines = _wrap(draw, sentence, sub_font, w - 200)[:4]
+            line_h = 92
+            block_h = len(sub_lines) * line_h
+            sy = int(h * 0.52) - block_h // 2  # 以画面 52% 高度为中心
+            # 半透明深色衬底用独立 RGBA 图层叠加，保证亮背景上文字可读
+            panel = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            pd = ImageDraw.Draw(panel)
+            for line in sub_lines:
+                lw = draw.textlength(line, font=sub_font)
+                pad_x, pad_y = 28, 10
+                pd.rounded_rectangle(
+                    ((w - lw) / 2 - pad_x, sy - pad_y,
+                     (w + lw) / 2 + pad_x, sy + 78 + pad_y),
+                    radius=12, fill=(0, 0, 0, 130),
+                )
+                sy += line_h
+            img = Image.alpha_composite(img.convert("RGBA"), panel).convert("RGB")
+            draw = ImageDraw.Draw(img)
+            sy = int(h * 0.52) - block_h // 2
             for line in sub_lines:
                 lw = draw.textlength(line, font=sub_font)
                 draw.text(((w - lw) / 2, sy), line, font=sub_font,
-                          fill=(255, 255, 255))
-                sy += 86
+                          fill=(255, 255, 255), stroke_width=1, stroke_fill=(0, 0, 0))
+                sy += line_h
         else:
             # ===== 9:16 竖屏布局（SHORTVIDEO_ASPECT=9:16 时） =====
             title_lines = _wrap(draw, title, title_font, w - 120)[:3]
