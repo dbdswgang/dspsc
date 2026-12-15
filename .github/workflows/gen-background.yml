@@ -1,0 +1,109 @@
+name: 文生图生成背景素材（Cloudflare 免费额度）
+
+# 用 Cloudflare Workers AI 的 flux-1-schnell 免费文生图，生成 16:9 背景素材。
+# 官方模型页：https://developers.cloudflare.com/workers-ai/models/flux-1-schnell/
+# 官方定价页：https://developers.cloudflare.com/workers-ai/platform/pricing/
+# 免费额度：每天 10,000 Neurons（UTC 00:00 重置），无需信用卡。
+#
+# 使用前需在仓库 Settings > Secrets and variables > Actions 里配置两个 Secret：
+#   CLOUDFLARE_ACCOUNT_ID  - Cloudflare 账户 ID
+#   CLOUDFLARE_API_TOKEN   - API Token（权限：Workers AI - Read / Edit）
+# 不配则步骤会明确报错，不会静默跳过。
+
+on:
+  workflow_dispatch:
+    inputs:
+      prompt:
+        description: "画面描述（如：金色莲花祥云，暖色调，禅意）"
+        required: true
+        type: string
+      theme:
+        description: "主题文件夹（节气历法/出马民俗/命理八字/风水家居/梦境解梦/易卦术数/修身心性，留空=根目录通用）"
+        required: false
+        type: string
+        default: ""
+      name:
+        description: "文件名前缀"
+        required: false
+        type: string
+        default: "AI背景"
+      steps:
+        description: "扩散步数 1-8（默认 4，越大越精细、越耗额度）"
+        required: false
+        type: string
+        default: "4"
+  schedule:
+    # 每天 UTC 01:00（北京时间 09:00）自动生成一张通用背景，额度已重置
+    - cron: "0 1 * * *"
+
+permissions:
+  contents: write
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v4
+
+      - name: 自动检测可用 Python
+        run: |
+          PY=""
+          for c in python3.11 python3 python; do
+            if command -v "$c" >/dev/null 2>&1; then
+              out="$($c -c "import sys; print(sys.version_info[0])" 2>/dev/null || true)"
+              if [ -n "$out" ]; then PY="$c"; break; fi
+            fi
+          done
+          if [ -z "$PY" ]; then echo "::error::未找到可用 Python"; exit 1; fi
+          echo "PY=$PY" >> "$GITHUB_ENV"
+          echo "检测到 Python：$($PY --version 2>&1)"
+
+      - name: 安装依赖
+        run: |
+          $PY -m pip install --upgrade pip
+          $PY -m pip install Pillow
+
+      - name: 生成背景图
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          RUN_ID: ${{ github.run_number }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            PROMPT="${{ inputs.prompt }}"
+            THEME="${{ inputs.theme }}"
+            NAME="${{ inputs.name }}"
+            STEPS="${{ inputs.steps }}"
+          else
+            # 定时任务：自动生成一张禅意通用背景
+            PROMPT="金色莲花祥云，暖橙色调，禅意宁静，传统中式插画风格，适合玄学科普视频背景，无文字"
+            THEME=""
+            NAME="定时背景"
+            STEPS="4"
+          fi
+          if [ -n "$THEME" ]; then
+            $PY scripts/gen_background.py "$PROMPT" --theme "$THEME" --name "$NAME" --steps "$STEPS"
+          else
+            $PY scripts/gen_background.py "$PROMPT" --out "data/素材/背景/${NAME}_${RUN_ID}.jpg" --steps "$STEPS"
+          fi
+
+      - name: 提交生成的背景图
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/素材/背景/
+          if git diff --cached --quiet; then
+            echo "没有新图需要提交"
+          else
+            git commit -m "chore: 自动生成背景素材（run ${{ github.run_number }}）"
+            git push
+          fi
+
+      - name: 上传为 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: 背景素材-${{ github.run_number }}
+          path: data/素材/背景/
+          if-no-files-found: error

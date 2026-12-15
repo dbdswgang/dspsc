@@ -102,6 +102,32 @@ SHORTVIDEO_TOPIC_SOURCE=library python run_daily.py  # 回退到旧选题库轮�
   - **云端定时出片**：需在 GitHub 仓库 Secrets 里配 `FONT_SEAL_URL`（你有合法授权的美人篆 `.ttf` 直链），Actions 会下载到 `data/字体/meiren.ttf`；未配置则字幕步骤明确报错，不会改用其他字体。本地运行不受影响（字体在 `data/字体/`）。
 - **背景图**：`data/素材/背景/` 下按主题分文件夹（节气历法/出马民俗/命理八字/风水家居/梦境解梦/易卦术数/修身心性）。工作流统计文案关键词，自动匹配对应主题的背景图；你只需把免费网站下载的图放进对应文件夹即可，无需改代码。无素材时回退渐变底色。详见 `data/素材/背景/README.md`。
 
+## AI 文生图生成背景（可选，Cloudflare 免费额度）
+
+不想自己找图时，可以用免费的 AI 文生图自动生成背景。**没有"装到 GitHub 就能用的免费插件"**——本质是 Actions 里跑脚本调用免费 API。本项目已内置这套方案：
+
+- 模型：Cloudflare Workers AI 的 `@cf/black-forest-labs/flux-1-schnell`（FLUX.1 schnell，Apache-2.0 可商用无水印）。
+- 免费额度：每天 10,000 Neurons（UTC 00:00 重置），约可生成 50–170 张 1024 级图，**无需信用卡**。
+- 官方链接（已核实）：模型页 `https://developers.cloudflare.com/workers-ai/models/flux-1-schnell/`；定价页 `https://developers.cloudflare.com/workers-ai/platform/pricing/`。
+- 注意：官方 input 只接受 `prompt` 与 `steps`(≤8)，网传 `width/height/guidance` 会报 400；脚本出图后自行裁剪为 16:9。
+
+**本地用**：
+```
+# 设好环境变量后：
+python scripts/gen_background.py "金色莲花祥云，暖色调" --theme 修身心性
+python scripts/gen_background.py "..." --out data/素材/背景/自定义.jpg
+```
+凭据只从环境变量读：`CLOUDFLARE_ACCOUNT_ID`、`CLOUDFLARE_API_TOKEN`（Token 需 Workers AI - Read/Edit 权限）。在 Cloudflare 控制台创建，不要写进代码。
+
+**GitHub 上直接用**：
+1. Cloudflare 注册免费账号，拿到 Account ID 和 API Token；
+2. 仓库 Settings → Secrets and variables → Actions，新增 Secret：`CLOUDFLARE_ACCOUNT_ID`、`CLOUDFLARE_API_TOKEN`；
+3. Actions 页选「文生图生成背景素材」→ Run workflow，填画面描述和主题即可；每天还自动跑一次生成通用背景。
+
+生成的图自动裁剪成 16:9，存进 `data/素材/背景/`，下次出片就会被自动匹配使用。密钥只在 Secrets 里，不进代码、不进对话。
+
+> 提示：免费模型画质有涂抹感，若追求精细可用你免费网站的高质量素材；AI 生成图在国内发布需按《人工智能生成合成内容标识办法》做相应标识。
+
 ## 依赖
 
 - Python 3.11、ffmpeg/ffprobe、**美人篆字体文件**（`data/字体/`，用户自备）
