@@ -9,7 +9,10 @@
 分镜直接由 kit 里的 frame_texts 生成（与字幕完全同源），配图文件名带序号，
 渲染时按 index 取图，因此合成不会错位。
 
-配图调用 Cloudflare 免费文生图（复用 scripts/gen_background.py），不额外花积分。
+配图后端可切换（环境变量 SHORTVIDEO_IMAGE_BACKEND）：
+  - cloudflare（默认）：复用 scripts/gen_background.py，免费 API、云端可用、稳定。
+  - hellogen：网页自动化调用 HelloGen 免费 Z-Image Turbo（水墨画质更好），
+    需先运行 node scripts/hellogen_login.js 登录一次，且仅本地可用（依赖登录态+Chrome）。
 凭据缺失或出图失败时该镜返回 None，渲染回退到关键词背景，并在日志/信息卡
 如实标注，不伪造。
 """
@@ -19,6 +22,7 @@ import importlib.util
 import json
 import os
 import re
+import subprocess
 from pathlib import Path
 
 from . import config
@@ -230,6 +234,26 @@ def storyboard_enabled() -> bool:
     )
 
 
+def image_backend() -> str:
+    """生图后端：cloudflare（默认）或 hellogen（网页自动化，仅本地）。"""
+    return os.environ.get("SHORTVIDEO_IMAGE_BACKEND", "cloudflare").strip().lower()
+
+
+def _gen_with_hellogen(prompt: str, out: Path, timeout: int = 150) -> None:
+    """调用 HelloGen 网页自动化脚本生成一张图（同步阻塞）。"""
+    script = config.BASE / "scripts" / "hellogen_gen.js"
+    if not script.exists():
+        raise RuntimeError(f"找不到生图脚本：{script}")
+    state = config.BASE / "scripts" / ".hellogen-state.json"
+    if not state.exists():
+        raise RuntimeError("缺少 HelloGen 登录态，请先运行：node scripts/hellogen_login.js")
+    cmd = ["node", str(script), prompt, "--out", str(out), "--aspect", "16:9", "--timeout", str(timeout)]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 60)
+    # 脚本成功时 stdout 输出 JSON {"ok":true,...}
+    if proc.returncode != 0 or '"ok":true' not in proc.stdout.replace(" ", ""):
+        raise RuntimeError(f"HelloGen 出图失败：{(proc.stderr or proc.stdout).strip()[:300]}")
+
+
 def generate_images(
     shots: list[dict], out_dir: Path, steps: int = 4
 ) -> tuple[list[Path | None], str]:
@@ -243,16 +267,22 @@ def generate_images(
     if not shots:
         return results, "未启用分镜配图"
 
-    gen = _gen_module()
+    backend = image_backend()
+    gen = _gen_module() if backend != "hellogen" else None
     ok = 0
     for shot in shots:
         out = out_dir / f"shot_{shot['编号']}.jpg"
         try:
-            jpeg = gen.generate(shot["文生图提示词"], steps)
-            gen.to_16_9(jpeg, out)
+            if backend == "hellogen":
+                # HelloGen 脚本直接输出 1280x720 的 16:9 图
+                _gen_with_hellogen(shot["文生图提示词"], out)
+            else:
+                jpeg = gen.generate(shot["文生图提示词"], steps)
+                gen.to_16_9(jpeg, out)
             results[int(shot["编号"]) - 1] = out
             ok += 1
         except Exception as exc:  # 单镜失败不影响其余镜，但如实记录
-            print(f"[warn] 分镜 {shot['编号']} 配图失败，回退背景：{exc}")
-    source = f"分镜配图 {ok}/{len(shots)} 张（水墨风，按编号顺序）"
+            print(f"[warn] 分镜 {shot['编号']} 配图失败（后端 {backend}），回退背景：{exc}")
+    backend_label = "HelloGen水墨风" if backend == "hellogen" else "Cloudflare"
+    source = f"分镜配图 {ok}/{len(shots)} 张（{backend_label}，按编号顺序）"
     return results, source

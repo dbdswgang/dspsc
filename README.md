@@ -145,9 +145,28 @@ python scripts/gen_background.py "..." --out data/素材/背景/自定义.jpg
 - **凭据**：用上面同一组 `CLOUDFLARE_*` 密钥。没配或某镜出图失败时，该镜自动回退关键词背景，成片不中断，并在信息卡如实标注配图数。
 - **云端**：`daily.yml` 已把这两个 Secret 传给主流程，云端出片同样自动生成分镜配图。
 
+### 可选：换用 HelloGen 水墨风后端（画质更好，仅本地）
+
+Cloudflare 免费模型画质偏写实、偶有瑕疵。想要更地道的中国水墨风，可切到 HelloGen 的免费 **Z-Image Turbo**（实测：宣纸水墨、主体偏左、右侧留白、无文字，原生 1280×720 16:9，正好匹配分镜模板）。它没有公开 API，本项目用网页自动化复用你的登录态调用（抓包还原其接口，非官方接口）。
+
+一次性准备（本地）：
+1. `npm install playwright-core`（复用本机 Chrome，无需下载浏览器）
+2. `node scripts/hellogen_login.js` → 弹出 Chrome，**你手动登录一次** HelloGen，脚本保存登录态到 `scripts/.hellogen-state.json`（已 gitignore，绝不入库）
+3. 运行成片时设环境变量 `SHORTVIDEO_IMAGE_BACKEND=hellogen`
+
+例如：`SHORTVIDEO_IMAGE_BACKEND=hellogen python3 run_daily.py "出马民俗"`。
+单张测试：`node scripts/hellogen_gen.js "水墨画，金色莲花，右侧留白，无文字" --out _tmp/x.jpg`。
+
+限制（务必了解）：
+- **仅本地可用**：依赖你的登录态 + Chrome，GitHub Actions 云端无法复用（仍走 Cloudflare）。
+- **登录态会过期**：失效后重跑登录脚本即可。
+- **灰色方案**：模拟真人操作网页、依赖对方前端结构，HelloGen 改版/加验证码就可能失效；服务条款禁止"用自动化规避限制"，批量出图有被限流/封号风险，请自行权衡。
+- 免费账号每天有少量额度且会排队；出图失败的单镜仍会回退背景，成片不中断。
+
 ## 依赖
 
 - Python 3.11、ffmpeg/ffprobe、**美人篆字体文件**（`data/字体/`，用户自备）
+- （仅 HelloGen 后端需要）Node.js + `npm install playwright-core` + 本机 Chrome
 - 环境变量（可选，均非必需）：
   - `LLM_API_KEY` / `LLM_API_ENDPOINT` / `LLM_MODEL`：大模型写稿，不配用内置模板
   - `TTS_ENGINE=edge` + `TTS_VOICE`：使用 edge-tts 在线配音；默认离线 pyttsx3
