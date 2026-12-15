@@ -83,26 +83,33 @@ class ShortVideoKit:
         else:
             print(f"[2/7] 合规检查通过（提示 {len(issues)} 条）")
 
-        # 3) 配音
+        # 3) 分句合帧 + 配音（先定帧，再按每帧真实时长配音，保证音画同步）
+        #    分镜、配图、字幕帧、画面帧、视频片段全部以 frame_texts 为唯一来源，
+        #    按下标一一对应，保证合成顺序与时间轴都不会混乱。
+        sentences = split_sentences(script)
+        # 15 字短句合并成字幕帧，避免六板块稿帧数暴涨
+        frame_texts = script_prompt.group_sentences(sentences)
+
         from src import voice
 
         wav = work / "voice.wav"
         try:
-            engine = voice.synth(script, wav)
+            # 逐帧合成并拼接：每帧配音时长 = 该帧字幕/画面的显示时长
+            engine, audio_durations = voice.synth_timed(frame_texts, wav)
         except voice.TTSError as exc:
             # 如实报错，不跳过、不造假
             raise RuntimeError(f"配音失败（卡在第 3 步 AI 配音）：{exc}") from exc
         duration = compose.probe_duration(wav)
+        if abs(duration - sum(audio_durations)) > 0.5:
+            print(
+                f"[warn] 配音总时长 {duration:.2f}s 与逐帧累计 "
+                f"{sum(audio_durations):.2f}s 不一致，将以逐帧时长为准"
+            )
         mixed_audio, bgm_info = bgm.mix(wav, duration, work)
         bgm_note = f" + BGM（{bgm_info['来源']}，音量 {bgm_info['音量']}）" if bgm_info.get("启用") else "（BGM 已关闭）"
-        print(f"[3/7] 配音完成：{engine}{bgm_note}")
+        print(f"[3/7] 配音完成：{engine}（{len(audio_durations)} 帧逐帧对齐）{bgm_note}")
 
         # 4) 分镜提示词 + 按分镜顺序配图 + 画面/字幕烧录
-        #    关键：分镜、配图、字幕帧、画面帧、视频片段全部以 frame_texts 为唯一来源，
-        #    按下标一一对应，保证合成顺序不会混乱。
-        sentences = split_sentences(script)
-        # 15 字短句合并成字幕帧，避免六板块稿帧数暴涨（画面与字幕同步）
-        frame_texts = script_prompt.group_sentences(sentences)
 
         shots: list[dict] = []
         shot_images: list[Path | None] | None = None
@@ -140,17 +147,23 @@ class ShortVideoKit:
             )
         except FontMissingError as exc:
             raise RuntimeError(f"画面生成失败（卡在第 4 步字幕字体）：{exc}") from exc
-        per = duration / max(len(frame_texts), 1)
-        write_srt(frame_texts, [per] * len(frame_texts), out_dir / "字幕.srt")
+        if len(frames) != len(frame_texts) or len(audio_durations) != len(frame_texts):
+            raise RuntimeError(
+                f"时间轴数量不一致：画面 {len(frames)} / 配音 {len(audio_durations)} / 字幕 {len(frame_texts)}"
+            )
+        # 字幕时间轴直接取每帧配音的真实时长，不再按总时长平均切分
+        write_srt(frame_texts, audio_durations, out_dir / "字幕.srt")
         shutil.copy(wav, out_dir / "配音.wav")
-        print(f"[5/7] 画面与字幕完成：{len(frames)} 帧，音频 {duration:.1f}s")
+        print(f"[5/7] 画面与字幕完成：{len(frames)} 帧，音频 {duration:.1f}s（逐帧对齐）")
         print(f"      画幅：{config.ASPECT}（{config.VIDEO_WIDTH}x{config.VIDEO_HEIGHT}）"
               f" / 字幕字体：美人篆 / 背景来源：{bg_source}")
 
         # 5) 合成 16:9 成片
         video = out_dir / "video.mp4"
         try:
-            real_duration = compose.compose(frames, mixed_audio, video, duration)
+            real_duration = compose.compose(
+                frames, mixed_audio, video, duration, durations=audio_durations
+            )
         except compose.ComposeError as exc:
             raise RuntimeError(f"合成失败（卡在第 5 步成片合成）：{exc}") from exc
         print(f"[6/7] 成片完成：{video}")
@@ -170,6 +183,8 @@ class ShortVideoKit:
             "字幕文件": "字幕.srt",
             "画幅": f"{config.ASPECT}（{config.VIDEO_WIDTH}x{config.VIDEO_HEIGHT}）",
             "字幕字体": "美人篆",
+            "音画同步": "逐帧配音真实时长驱动字幕/画面（非平均切分）",
+            "字幕帧数": len(frame_texts),
             "背景来源": bg_source,
             "分镜": {
                 "启用": bool(shots),

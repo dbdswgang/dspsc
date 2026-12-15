@@ -37,11 +37,13 @@ def probe_duration(audio: Path) -> float:
 
 
 def compose(
-    frames: list[Path], audio: Path, out_mp4: Path, duration: float
+    frames: list[Path], audio: Path, out_mp4: Path, duration: float,
+    durations: list[float] | None = None,
 ) -> float:
     """合成视频。返回实际视频时长。
 
-    策略：每张图时长 = 音频总时长 / 图片数；最后 concat 后叠加音频。
+    每张图的显示时长优先取 durations（配音逐帧真实时长，与字幕/画面一一
+    对应）；未提供时退回“音频总时长 / 图片数”的平均切分（兼容旧调用）。
     """
     if not frames:
         raise ComposeError("没有可合成的图片帧")
@@ -50,7 +52,15 @@ def compose(
 
     seg_dir = out_mp4.parent / "_segments"
     seg_dir.mkdir(parents=True, exist_ok=True)
-    per = duration / len(frames)
+    if durations is not None:
+        if len(durations) != len(frames):
+            raise ComposeError(
+                f"逐帧时长数量 {len(durations)} 与画面帧数 {len(frames)} 不一致"
+            )
+        seg_durations = [float(x) for x in durations]
+    else:
+        per = duration / len(frames)
+        seg_durations = [per] * len(frames)
 
     seg_files: list[Path] = []
     for i, frame in enumerate(frames):
@@ -58,7 +68,7 @@ def compose(
         _run([
             config.ffmpeg_bin(), "-y", "-loop", "1",
             "-framerate", str(config.FPS), "-i", str(frame),
-            "-t", f"{per:.3f}",
+            "-t", f"{seg_durations[i]:.6f}",
             "-c:v", "libx264", "-pix_fmt", "yuv420p",
             "-vf", f"scale={config.VIDEO_WIDTH}:{config.VIDEO_HEIGHT}",
             "-an", str(seg),

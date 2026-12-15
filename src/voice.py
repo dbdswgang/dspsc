@@ -8,11 +8,85 @@ from __future__ import annotations
 
 import os
 import subprocess
+import wave
 from pathlib import Path
+
+from . import config
 
 
 class TTSError(RuntimeError):
     pass
+
+
+def synth_timed(texts: list[str], out_wav: Path) -> tuple[str, list[float]]:
+    """逐帧配音并拼接，返回 (引擎名, 每帧真实时长秒)。
+
+    关键：不再把整段稿子一次性合成后再按“总时长/帧数”平均切分。
+    每帧（字幕/画面/分镜的最小单位）单独合成一段音频，探测真实时长后
+    按顺序拼接成完整音轨。这样字幕出现时间、画面切换时间与实际朗读的
+    句子严格一一对应，彻底解决“声音和字幕对不上”。
+
+    临时片段存到 out_wav 同级的 _tts_segments，完成后清理。
+    """
+    if not texts:
+        raise TTSError("没有可配音的文本")
+    engine = os.environ.get("TTS_ENGINE", "local").lower()
+    tmp = out_wav.parent / "_tts_segments"
+    tmp.mkdir(parents=True, exist_ok=True)
+    segs: list[Path] = []
+    durations: list[float] = []
+    label = ""
+
+    for i, text in enumerate(texts):
+        if engine == "edge":
+            raw = tmp / f"raw_{i:04d}.mp3"
+            label = _synth_edge(text, raw)
+        else:
+            raw = tmp / f"raw_{i:04d}.wav"
+            label = _synth_local(text, raw)
+        seg = tmp / f"seg_{i:04d}.wav"
+        proc = subprocess.run(
+            [
+                config.ffmpeg_bin(), "-y", "-i", str(raw),
+                "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", str(seg),
+            ],
+            capture_output=True, text=True,
+        )
+        if proc.returncode != 0:
+            raise TTSError(f"配音片段转换失败（第 {i + 1} 帧）：{proc.stderr[-500:]}")
+        with wave.open(str(seg), "rb") as w:
+            dur = w.getnframes() / float(w.getframerate())
+        if dur <= 0:
+            raise TTSError(f"第 {i + 1} 帧配音时长异常：{dur}")
+        durations.append(dur)
+        segs.append(seg)
+
+    list_file = tmp / "concat.txt"
+    # concat 清单里的路径必须写成绝对路径：ffmpeg 会把相对路径解析为
+    # 相对于清单文件自身所在目录，导致在 Windows 上拼错路径。
+    list_file.write_text(
+        "".join(f"file '{p.resolve().as_posix()}'\n" for p in segs), encoding="utf-8"
+    )
+    proc = subprocess.run(
+        [
+            config.ffmpeg_bin(), "-y", "-f", "concat", "-safe", "0",
+            "-i", str(list_file), "-c:a", "pcm_s16le", str(out_wav),
+        ],
+        capture_output=True, text=True,
+    )
+    if proc.returncode != 0:
+        raise TTSError(f"配音拼接失败：{proc.stderr[-800:]}")
+    if not out_wav.exists() or out_wav.stat().st_size < 1024:
+        raise TTSError("拼接后未生成有效配音文件")
+
+    for p in tmp.glob("*"):
+        if p.is_file():
+            p.unlink()
+    try:
+        tmp.rmdir()
+    except OSError:
+        pass
+    return label, durations
 
 
 def synth(text: str, out_wav: Path) -> str:
