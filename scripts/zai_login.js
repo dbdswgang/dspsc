@@ -9,10 +9,11 @@ const CHROME = process.env.CHROME || 'C:/Program Files/Google/Chrome/Application
 const HOME = 'https://image.z.ai/';
 
 (async () => {
+  console.log('LAUNCH: 正在启动 Chrome（若无反应请检查任务栏，窗口可能被其他窗口挡住）...');
   const browser = await chromium.launch({
     executablePath: CHROME,
     headless: false,
-    args: ['--no-sandbox', '--disable-blink-features=AutomationControlled'],
+    args: ['--no-sandbox', '--disable-blink-features=AutomationControlled', '--new-window'],
   });
   const context = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'zh-CN', viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
@@ -38,6 +39,7 @@ const HOME = 'https://image.z.ai/';
   });
 
   await page.goto(HOME, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.bringToFront().catch(() => {});
   console.log('LOGIN_WAIT: 请在弹出的 Chrome 窗口手动登录 image.z.ai（Google/邮箱/手机），登录后脚本自动继续...');
 
   let loggedIn = false;

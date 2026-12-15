@@ -13,8 +13,8 @@
   - cloudflare（默认）：复用 scripts/gen_background.py，免费 API、云端可用、稳定。
   - hellogen：网页自动化调用 HelloGen 免费 Z-Image Turbo（水墨画质更好），
     需先运行 node scripts/hellogen_login.js 登录一次，且仅本地可用（依赖登录态+Chrome）。
-  - zai / zai-web：网页自动化调用 image.z.ai 免费 GLM-Image，
-    需先运行 node scripts/zai_login.js 登录一次，且仅本地可用。
+  - zai / zai-web：复用 image.z.ai 网页登录态直接调其生成接口（GLM-Image，
+    16:9 1728x960），需先运行 node scripts/zai_login.js 登录一次，仅本地可用。
   - zai-api：官方 Z.AI GLM-Image API（按量付费，$0.015/张），密钥从 ZAI_API_KEY
     环境变量读取，云端 Actions 也能用；出图尺寸 1728x960（16:9）。
 凭据缺失或出图失败时该镜返回 None，渲染回退到关键词背景，并在日志/信息卡
@@ -271,7 +271,8 @@ def _gen_with_zai_web(prompt: str, out: Path, timeout: int = 150) -> None:
     state = config.BASE / "scripts" / ".zai-state.json"
     if not state.exists():
         raise RuntimeError("缺少 image.z.ai 登录态，请先运行：node scripts/zai_login.js")
-    cmd = ["node", str(script), prompt, "--out", str(out), "--aspect", "16:9", "--timeout", str(timeout)]
+    # --api：直接调已抓包确认的站内生成接口，比模拟点击更稳、更快
+    cmd = ["node", str(script), prompt, "--out", str(out), "--aspect", "16:9", "--api", "--timeout", str(timeout)]
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 60)
     if proc.returncode != 0 or '"ok":true' not in proc.stdout.replace(" ", ""):
         raise RuntimeError(f"image.z.ai 出图失败：{(proc.stderr or proc.stdout).strip()[:300]}")

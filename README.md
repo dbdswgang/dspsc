@@ -172,12 +172,14 @@ Cloudflare 免费模型画质偏写实、偶有瑕疵。想要更地道的中国
 
 1. 确保已 `npm install playwright-core`；
 2. 运行 `node scripts/zai_login.js`，在弹出的 Chrome 里**手动登录一次** image.z.ai；
-   登录态存到 `scripts/.zai-state.json`（已 gitignore，绝不入库）。脚本还会打印页面按钮/输入框和网络接口，便于排查；
+   登录态存到 `scripts/.zai-state.json`（已 gitignore，绝不入库）。若窗口没弹出来，看任务栏/Alt+Tab，脚本已加 `--new-window` 和置前；
 3. 出片时设 `SHORTVIDEO_IMAGE_BACKEND=zai`（`zai-web` 也接受）：
    ```
    SHORTVIDEO_IMAGE_BACKEND=zai python3 run_daily.py "出马民俗"
    ```
-4. 单张测试：`node scripts/zai_gen.js "水墨画，金色莲花，右侧留白，无文字" --out _tmp/zai_test.jpg`。
+4. 单张测试：`node scripts/zai_gen.js "水墨画，金色莲花，右侧留白，无文字" --out _tmp/zai_test.jpg --api`。
+
+已抓包确认站内接口：`POST /api/proxy/images/generate`，body `{"prompt":...,"ratio":"16:9","resolution":"1K","rm_label_watermark":true}`，返回 1728×960 图。脚本默认走这个接口（`--api`）；不带 `--api` 则回退为模拟点击。站点返回的 OSS 签名链接常返回 403，脚本会自动改走网站自己的 `_next/image` 图片代理下载（实测可用）。
 
 限制：和 HelloGen 一样依赖登录态 + 本机 Chrome，**GitHub Actions 云端无法复用**；网页改版/加验证码可能失效；免费额度与排队由网站决定，出图失败的单镜回退背景并在信息卡如实标注。
 
