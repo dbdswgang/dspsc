@@ -10,6 +10,8 @@ venv/
 *.key
 .env
 GH_TOKEN*
+# 本机生成的任务计划包装脚本（含本机绝对路径，每台机器运行时自动生成）
+_scheduled_run.bat
 # 系统文件
 .DS_Store
 Thumbs.db

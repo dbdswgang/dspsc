@@ -12,7 +12,7 @@
 | 场景 | 方式 |
 | --- | --- |
 | 本地手动 | 双击 `scripts/run_daily.bat`（自动检测 Python），或命令行 `python run_daily.py` |
-| 本地自动 | 管理员运行 `powershell -ExecutionPolicy Bypass -File scripts/setup_windows_task.ps1`（每天 08:00） |
+| 本地自动 | 管理员运行 `powershell -ExecutionPolicy Bypass -File scripts/setup_windows_task.ps1`，注册任务 `XuanxueShortVideoDaily`（每天 08:00，自动探测 Python/ffmpeg 并生成包装脚本规避 Store 占位符） |
 
 `run_daily.bat` 自动检测顺序：`PYTHON_BIN` 环境变量 → `python3.11` → `python3` → `python`，会跳过 Microsoft Store 占位程序。若系统里 `python` 是 Store 占位符，可设 `PYTHON_BIN=C:\路径\python.exe` 直接指定。
 | 手机手动 / 云端自动 | GitHub Actions：Actions 页点 `Run workflow` 手动触发；定时 `0 0 * * *` UTC = 北京 08:00 |
