@@ -10,7 +10,7 @@ import os
 import re
 from datetime import date
 
-from . import config
+from . import config, script_prompt
 
 # ---------- 内置兜底内容（离线可用） ----------
 BUILTIN_TOPICS = [
@@ -96,22 +96,30 @@ def make_title(topic: str) -> str:
 
 
 def make_script(topic: str) -> str:
-    """生成口播稿：优先用户 md，其次可选 LLM，最后内置模板。"""
-    # 1) 用户提供的口播稿库：格式要求每段以 topic 标题行 + 正文
+    """生成口播稿：兼容旧调用，返回稿子正文。"""
+    return make_script_with_meta(topic)[0]
+
+
+def make_script_with_meta(topic: str) -> tuple[str, str]:
+    """生成口播稿，返回 (正文, 来源)。如实标注来源，不冒充大模型稿。
+
+    优先级：用户口播稿库.md > LLM（按六板块提示词） > 六板块内置模板。
+    """
+    # 1) 用户提供的口播稿库
     custom = _read_script_for_topic(topic)
     if custom:
-        return custom
+        return custom, "口播稿库.md"
 
-    # 2) 可选 LLM（不配置也能用）
+    # 2) 可选 LLM：走固化后的六板块提示词
     api_key = os.environ.get("LLM_API_KEY")
     if api_key:
         try:
-            return _llm_script(topic, api_key)
-        except Exception as exc:  # 如实抛出由上层记录，这里降级
-            print(f"[warn] LLM 写稿失败，降级内置模板：{exc}")
+            return _llm_script(topic, api_key), "LLM（六板块提示词）"
+        except Exception as exc:  # 如实打印并降级，不伪造
+            print(f"[warn] LLM 写稿失败，降级六板块内置模板：{exc}")
 
-    # 3) 内置模板
-    return BUILTIN_SCRIPT_TEMPLATE.format(topic=topic).replace("cambios", "变化")
+    # 3) 六板块内置模板（离线可用）
+    return script_prompt.build_offline_script(topic, config.ACCOUNT), "六板块内置模板（非大模型）"
 
 
 def _read_script_for_topic(topic: str) -> str | None:
@@ -134,21 +142,25 @@ def _read_script_for_topic(topic: str) -> str | None:
 
 
 def _llm_script(topic: str, api_key: str) -> str:
-    """极简 OpenAI 兼容接口调用。Endpoint / Model 均走环境变量。"""
+    """OpenAI 兼容接口调用：提示词走 script_prompt.build_prompt。
+
+    Endpoint / Model / 温度 / max_tokens 均走环境变量，密钥只在请求头。
+    """
     import urllib.request
 
     endpoint = os.environ.get(
         "LLM_API_ENDPOINT", "https://api.openai.com/v1/chat/completions"
     )
     model = os.environ.get("LLM_MODEL", "gpt-4o-mini")
+    style = script_prompt.script_style()
+    max_tokens = int(os.environ.get("LLM_MAX_TOKENS", "1000" if style == "short" else "4000"))
     payload = json.dumps(
         {
             "model": model,
+            "temperature": float(os.environ.get("LLM_TEMPERATURE", "0.8")),
+            "max_tokens": max_tokens,
             "messages": [
-                {
-                    "role": "user",
-                    "content": f"写一段60秒中文科普口播稿，主题：{topic}。要求口语化、客观理性、不夸大迷信。",
-                }
+                {"role": "user", "content": script_prompt.build_prompt(topic, config.ACCOUNT)}
             ],
         }
     ).encode("utf-8")

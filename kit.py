@@ -14,7 +14,7 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
-from src import compose, config, content, hook, risk_control
+from src import compose, config, content, hook, risk_control, script_prompt
 from src.compliance import check_compliance
 from src.visual import render_frames, split_sentences, write_srt
 
@@ -58,7 +58,7 @@ class ShortVideoKit:
         # 1) 选题 -> 标题 -> 口播稿 -> 开头钩子 -> 风控改写
         topic = topic or content.pick_topic()
         title = content.make_title(topic)
-        raw_script = content.make_script(topic)
+        raw_script, script_source = content.make_script_with_meta(topic)
         script, hook_text, hook_source = hook.attach(topic, raw_script)
         script, risk_report = risk_control.apply(
             script, topic, hook_text, account=config.ACCOUNT
@@ -69,6 +69,7 @@ class ShortVideoKit:
         )
         print(f"[1/6] 选题完成：{topic}")
         print(f"      标题：{title}")
+        print(f"      口播稿来源：{script_source}（{script_prompt.script_style()} 档）")
         print(f"      钩子：{hook_text}（{hook_source}）")
         print(f"      风控：限定前缀 {len(risk_report.get('限定前缀', []))} 处 / "
               f"敏感弱化 {len(risk_report.get('敏感词弱化', []))} 处 / "
@@ -94,10 +95,12 @@ class ShortVideoKit:
 
         # 4) 画面 + 字幕烧录
         sentences = split_sentences(script)
-        frames = render_frames(title, sentences, work / "frames", account=config.ACCOUNT)
+        # 15 字短句合并成字幕帧，避免六板块稿帧数暴涨（画面与字幕同步）
+        frame_texts = script_prompt.group_sentences(sentences)
+        frames = render_frames(title, frame_texts, work / "frames", account=config.ACCOUNT)
         duration = compose.probe_duration(wav)
-        per = duration / max(len(sentences), 1)
-        write_srt(sentences, [per] * len(sentences), out_dir / "字幕.srt")
+        per = duration / max(len(frame_texts), 1)
+        write_srt(frame_texts, [per] * len(frame_texts), out_dir / "字幕.srt")
         shutil.copy(wav, out_dir / "配音.wav")
         print(f"[4/6] 画面与字幕完成：{len(frames)} 帧，音频 {duration:.1f}s")
 
@@ -115,6 +118,9 @@ class ShortVideoKit:
             "标题": title,
             "开头钩子": hook_text,
             "钩子来源": hook_source,
+            "口播稿来源": script_source,
+            "篇幅档位": script_prompt.script_style(),
+            "文风校验": script_prompt.lint_script(raw_script),
             "口播稿字数": len(script.replace("\n", "")),
             "视频时长秒": round(real_duration, 2),
             "成片相对路径": str(video.relative_to(self.base)).replace("\\", "/"),

@@ -33,6 +33,11 @@ FOLK_TERMS = [
     "法事", "超度", "香火", "师父", "收徒", "仙",
 ]
 ALREADY_LIMITED = ("在东北", "民间传说", "老辈", "按民俗", "传说里", "讲究")
+# 引导/过渡句：加限定前缀会破坏语流，跳过（限定从板块正文起）
+INTRO_SIGNALS = (
+    "先说清楚", "到底指什么", "是什么意思", "往下拆", "换个角度",
+    "说到这儿", "说到这里", "最后，", "可偏偏", "再讲讲", "往下看",
+)
 
 # 2) 敏感词弱化（转述民俗说法时替换）
 SOFTEN_MAP = {
@@ -45,6 +50,8 @@ EXPOSE_SIGNALS = (
     "骗子", "套路", "骗局", "话术", "所谓", "别信", "忽悠",
     "吓唬", "收钱", "报价", "揭批", "拆解",
 )
+# 正统定义段信号：讲「正统含义/本源由来」时保留术语，避免被弱化到讲不透
+ORTHODOX_SIGNALS = ("正统", "本源", "准确含义", "传承里讲", "老辈讲")
 
 # 8) 禁用词 -> 合规替换话术
 BANNED_MAP = {
@@ -108,11 +115,14 @@ def _word_rules(sent: str, report: dict, idx: int) -> str:
     """敏感词弱化 / 禁用词替换 / 危害落地（揭批场景保留原词）。"""
     s = sent
     expose = any(k in s for k in EXPOSE_SIGNALS)
+    orthodox = (not expose) and any(k in s for k in ORTHODOX_SIGNALS)
 
     for src, dst in SOFTEN_MAP.items():
         if src in s:
             if expose:
                 report["敏感词弱化"].append({"句序": idx, "词": src, "处理": "揭批场景保留原词"})
+            elif orthodox:
+                report["敏感词弱化"].append({"句序": idx, "词": src, "处理": "正统定义段保留术语"})
             else:
                 s = s.replace(src, dst)
                 report["敏感词弱化"].append({"句序": idx, "原": src, "改": dst})
@@ -148,6 +158,8 @@ def _limit_prefix(sent: str, report: dict, idx: int, counter: list[int]) -> str:
     if idx == 0:
         return sent
     if any(k in sent for k in ALREADY_LIMITED):
+        return sent
+    if any(k in sent for k in INTRO_SIGNALS):
         return sent
     if not any(k in sent for k in FOLK_TERMS):
         return sent
@@ -227,8 +239,13 @@ def apply(text: str, topic: str, hook_text: str, account: str = ACCOUNT_DEFAULT)
             report["抖音流量规则"]["中段留存钩子"] = {
                 "完成": True, "内容": RETENTION_LINE, "位置": f"全片中段（第 {mid + 2} 句）"
             }
-            final.append(GOLDEN_LINE)
-            report["抖音流量规则"]["金句锚点"] = {"完成": True, "内容": GOLDEN_LINE}
+            if any("民俗是文化" in x and "套路是生意" in x for x in processed):
+                report["抖音流量规则"]["金句锚点"] = {
+                    "完成": True, "说明": "六板块结尾已含金句，未重复插入"
+                }
+            else:
+                final.append(GOLDEN_LINE)
+                report["抖音流量规则"]["金句锚点"] = {"完成": True, "内容": GOLDEN_LINE}
             final.append(CTA_MID)
             report["抖音流量规则"]["指令型互动"].append(
                 {"位置": "中段共情点", "内容": CTA_MID}
