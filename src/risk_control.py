@@ -186,9 +186,15 @@ def apply(text: str, topic: str, hook_text: str, account: str = ACCOUNT_DEFAULT)
         },
     }
 
+    # 钩子区（双钩子开场：痛点 + 身份价值 + 踩坑）整体豁免改写，
+    # 避免给钩子加限定前缀或被弱化，破坏 3 秒留人效果。
+    hook_n = len(split(hook_text)) if hook_text else 0
     counter = [0]
     processed: list[str] = []
     for i, sent in enumerate(sents):
+        if i < hook_n:
+            processed.append(sent)
+            continue
         s = _word_rules(sent, report, i)
         s = _annotate_scare(s, report, i)
         s = _limit_prefix(s, report, i, counter)
@@ -198,9 +204,15 @@ def apply(text: str, topic: str, hook_text: str, account: str = ACCOUNT_DEFAULT)
     final: list[str] = [processed[0]]  # 钩子豁免，保持第 0 句直击痛点
     body = processed[1:]
 
-    # 2) 30 秒价值承诺：并入钩子之后的第一句
-    if any("看完这条" in x for x in processed):
-        report["抖音流量规则"]["30秒价值承诺"] = {"完成": True, "说明": "原文已含收益点，未重复插入"}
+    # 2) 30 秒价值承诺：双钩子第 2 句已含身份+价值承诺，命中则不重复插入
+    value_markers = ("看完你能", "看完这条", "看完你能分清", "看完就懂", "收获")
+    has_value = any(
+        any(m in x for m in value_markers) for x in processed[: hook_n + 2]
+    )
+    if has_value:
+        report["抖音流量规则"]["30秒价值承诺"] = {
+            "完成": True, "说明": "双钩子已含身份引入+价值承诺，未重复插入"
+        }
     else:
         final.append(VALUE_TEMPLATE)
         report["抖音流量规则"]["30秒价值承诺"] = {
