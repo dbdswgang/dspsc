@@ -19,6 +19,8 @@ SCRIPTS_MD = DATA / "口播稿库.md"
 TEMPLATES_JSON = DATA / "templates.json"
 FONT_DIR = DATA / "字体"
 BACKGROUND_DIR = DATA / "素材" / "背景"
+# 用户上传的 BGM 文件夹（随机挑选、无缝循环；音频文件默认不入库）
+BGM_DIR = BASE / "bgm"
 
 # 账号名：默认「三生静心」，可用环境变量 SHORTVIDEO_ACCOUNT 覆盖
 ACCOUNT = os.environ.get("SHORTVIDEO_ACCOUNT", "三生静心")

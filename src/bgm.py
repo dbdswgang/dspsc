@@ -1,19 +1,25 @@
-"""背景音乐（BGM）生成与混音。
+"""背景音乐（BGM）挑选、无缝循环与混音。
 
-默认用程序生成的一段柔和五声音阶轻音乐——不下载、不抓取任何平台音乐，
-无版权风险，纯 Python 标准库实现，离线/云端都能用。
-也可设置 BGM_FILE 指向自己的音乐文件（版权由使用者自行负责）。
+来源优先级：
+  1. BGM_FILE 显式指定的音乐文件
+  2. bgm/ 文件夹里随机挑一首（用户上传，版权自行负责）
+  3. 程序生成五声音阶轻音乐（无版权兜底，离线/云端都能用）
+
+用户上传的音乐会先生成"首尾无缝衔接"的循环体（跨淡处理），
+再无限循环并裁剪到与口播等长，开头淡入、结尾淡出。
 
 环境变量：
-    SHORTVIDEO_BGM=off  关闭 BGM
-    BGM_FILE=/path/x.mp3 使用自有音乐文件
-    BGM_VOLUME=0.12      BGM 音量（0-1，默认 0.12，配音清晰优先）
+    SHORTVIDEO_BGM=off    关闭 BGM
+    BGM_FILE=/path/x.mp3  指定自有音乐文件（最高优先级）
+    BGM_DIR=/path/dir     覆盖 bgm/ 文件夹路径
+    BGM_VOLUME=0.12       BGM 音量（0-1，默认 0.12，配音清晰优先）
 """
 from __future__ import annotations
 
 import array
 import math
 import os
+import random
 import subprocess
 import wave
 from pathlib import Path
@@ -153,41 +159,156 @@ def generate(duration: float, out_wav: Path) -> None:
         w.writeframes(samples.tobytes())
 
 
-def _prepare_source(duration: float, work: Path) -> tuple[Path, str]:
+# 用户上传 BGM 支持的扩展名
+AUDIO_EXTS = (
+    ".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".wma", ".opus", ".aiff", ".aif",
+)
+
+
+def _bgm_dir() -> Path:
+    custom = os.environ.get("BGM_DIR", "").strip()
+    if custom:
+        return Path(custom).expanduser()
+    return config.BGM_DIR
+
+
+def _random_upload() -> Path | None:
+    """从 BGM 文件夹随机挑一首音频，没有就返回 None。"""
+    folder = _bgm_dir()
+    if not folder.exists():
+        return None
+    files = [
+        p for p in folder.iterdir()
+        if p.is_file() and p.suffix.lower() in AUDIO_EXTS
+    ]
+    if not files:
+        return None
+    return random.choice(sorted(files))
+
+
+def _decode_wav(src: Path, work: Path) -> Path:
+    """把任意支持的音频解码成 44100Hz 立体声 s16le wav。"""
+    out = work / "bgm_decoded.wav"
+    _run([
+        config.ffmpeg_bin(), "-y", "-i", str(src),
+        "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le", str(out),
+    ])
+    if not out.exists() or out.stat().st_size < 1024:
+        raise BGMError(f"无法解码音乐文件：{src}")
+    return out
+
+
+def _seamless_loop(decoded: Path, work: Path, xfade: float = 0.6) -> Path:
+    """生成首尾等功率交叉淡化衔接的循环体 wav，使拼接处无跳变。"""
+    with wave.open(str(decoded), "rb") as w:
+        ch = w.getnchannels()
+        rate = w.getframerate()
+        data = array.array("h")
+        data.frombytes(w.readframes(w.getnframes()))
+    n_frames = len(data) // ch
+    f = int(xfade * rate)
+    # 源太短时缩短交叉区，保证前后都留得住
+    if n_frames < 2 * f + rate:
+        f = max(1, n_frames // 8)
+    if f < 2:
+        return decoded
+    split = n_frames - f
+    core = data[: split * ch]
+    bridge = array.array("h", [0]) * (f * ch)
+    for i in range(f):
+        t = (i / (f - 1)) * (math.pi / 2)
+        ca, sa = math.cos(t), math.sin(t)
+        tail_i = (split + i) * ch
+        head_i = i * ch
+        for c in range(ch):
+            v = data[tail_i + c] * ca + data[head_i + c] * sa
+            bridge[i * ch + c] = int(max(-32768, min(32767, v)))
+    out = work / "bgm_loop.wav"
+    with wave.open(str(out), "wb") as w:
+        w.setnchannels(ch)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes((core + bridge).tobytes())
+    return out
+
+
+def _prepare_source(duration: float, work: Path) -> tuple[Path, str, bool]:
+    """返回 (源路径, 来源说明, 是否用户音乐需无缝循环处理)。"""
+    # 1) 显式指定优先级最高
     custom = os.environ.get("BGM_FILE", "").strip()
     if custom:
         p = Path(custom).expanduser()
         if not p.exists():
             raise BGMError(f"BGM_FILE 指定的文件不存在：{p}")
-        return p, f"自有音乐文件 {p.name}（版权由使用者负责）"
+        return p, f"自有音乐文件 {p.name}（版权由使用者负责）", True
+    # 2) bgm/ 文件夹随机挑一首
+    uploaded = _random_upload()
+    if uploaded:
+        return (
+            uploaded,
+            f"bgm/ 文件夹随机挑选：{uploaded.name}（版权由使用者负责）",
+            True,
+        )
+    # 3) 程序生成兜底（离线/云端无上传音乐时）
     generated = work / "bgm.wav"
     generate(duration, generated)
-    return generated, "程序生成五声音阶轻音乐（无版权）"
+    return generated, "程序生成五声音阶轻音乐（无版权）", False
 
 
 def mix(voice: Path, duration: float, work: Path) -> tuple[Path, dict]:
-    """把配音与 BGM 混成一条最终音轨，返回 (混音音轨, 说明)。"""
+    """把配音与 BGM 混成一条最终音轨，返回 (混音音轨, 说明)。
+
+    用户上传的音乐会先做首尾无缝衔接，再循环并严格裁剪到与口播等长；
+    开头淡入、结尾淡出，避免突然出现/中断。
+    """
     if not enabled():
         return voice, {"启用": False, "说明": "SHORTVIDEO_BGM=off"}
 
-    src, source = _prepare_source(duration, work)
+    src, source, need_loop = _prepare_source(duration, work)
+    loop_note = ""
+    if need_loop:
+        # 用户音乐：解码后做首尾跨淡，生成可无缝衔接的循环体
+        xf = os.environ.get("BGM_XFADE", "").strip().lower() not in ("0", "off", "false")
+        try:
+            decoded = _decode_wav(src, work)
+            if xf:
+                loop_src = _seamless_loop(decoded, work)
+                loop_note = "；首尾交叉淡化无缝循环"
+            else:
+                loop_src = decoded
+                loop_note = "；直接循环"
+        except (BGMError, OSError, ValueError) as exc:
+            # 解码/处理失败则退回源文件，保证成片不中断
+            loop_src = src
+            loop_note = f"；无缝处理失败改用源文件循环（{str(exc)[:80]}）"
+    else:
+        loop_src = src
+        loop_note = "；单次播放（按口播时长生成）"
+
     out = work / "audio_mixed.wav"
     vol = volume()
+    # 结尾淡出起点：留 2 秒淡出；口播很短时缩短淡入淡出，避免吃掉配音
+    fade_in = min(1.5, duration / 10) if duration > 0 else 0.5
+    fade_out_start = max(duration - 2.0, 0.0)
     filt = (
-        f"[0:a]volume=1.0[a0];[1:a]volume={vol}[a1];"
+        f"[0:a]volume=1.0[a0];"
+        f"[1:a]volume={vol},afade=t=in:st=0:d={fade_in:.2f},"
+        f"afade=t=out:st={fade_out_start:.2f}:d=2.0[a1];"
         "[a0][a1]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]"
     )
     _run([
         config.ffmpeg_bin(), "-y",
-        "-i", str(voice), "-stream_loop", "-1", "-i", str(src),
+        "-i", str(voice), "-stream_loop", "-1", "-i", str(loop_src),
         "-filter_complex", filt, "-map", "[a]",
+        "-t", f"{duration:.3f}",
         "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le", str(out),
     ])
     if not out.exists() or out.stat().st_size < 1024:
         raise BGMError("BGM 混音后未生成有效音频")
     return out, {
         "启用": True,
-        "来源": source,
+        "来源": source + loop_note,
         "音量": vol,
         "混音文件": out.name,
+        "循环": "循环至口播结束（首尾无缝衔接 + 淡入淡出）" if need_loop else "单次播放",
     }
