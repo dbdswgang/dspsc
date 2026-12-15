@@ -45,10 +45,10 @@ const HOME = 'https://image.z.ai/';
     await page.waitForTimeout(2000);
     let body = '';
     try { body = await page.locator('body').innerText(); } catch (_) {}
-    const hasLoginWall = /^Login$/im.test(body.trim()) && !/Start Generation/i.test(body);
-    const hasGenerate = /Start Generation|开始生成|生成图片/i.test(body);
+    // 注意：未登录时也能看到「开始生成」，所以必须用「登录」按钮是否消失来判断。
+    const loginBtn = await page.getByRole('button', { name: /^登录$|^Login$/ }).count().catch(() => 0);
     const editorCount = await page.locator('textarea, [contenteditable="true"], [role="textbox"]').count().catch(() => 0);
-    if (!hasLoginWall && hasGenerate && editorCount > 0) { loggedIn = true; break; }
+    if (loginBtn === 0 && editorCount > 0) { loggedIn = true; break; }
   }
 
   if (!loggedIn) {
