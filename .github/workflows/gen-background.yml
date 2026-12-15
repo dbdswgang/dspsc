@@ -71,8 +71,12 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           RUN_ID: ${{ github.run_number }}
         run: |
-          # 脱敏诊断：只显示长度与前缀，便于确认 Secret 是否完整填入
-          echo "诊断: ACCOUNT_ID 长度=${#CLOUDFLARE_ACCOUNT_ID} TOKEN 长度=${#CLOUDFLARE_API_TOKEN} TOKEN 前缀=${CLOUDFLARE_API_TOKEN:0:8}"
+          # 前置校验：Token 必须从 cfut_ 开头（Cloudflare 新格式），
+          # 防止误把页面标签 "token" 一起复制进 Secret（那样会以 tokencfu 开头导致 401）
+          case "$CLOUDFLARE_API_TOKEN" in
+            cfut_*) ;;
+            *) echo "::error::CLOUDFLARE_API_TOKEN 格式不对：必须以 cfut_ 开头且完整，不要带 'token' 等多余前缀。当前长度 ${#CLOUDFLARE_API_TOKEN}。"; exit 1 ;;
+          esac
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             PROMPT="${{ inputs.prompt }}"
             THEME="${{ inputs.theme }}"
