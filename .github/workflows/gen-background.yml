@@ -107,9 +107,21 @@ jobs:
             git push
           fi
 
+      - name: 准备 Artifact（转为纯 ASCII 路径）
+        run: |
+          # upload-artifact@v4 对中文路径/文件名会把字符变成 ? 导致校验失败，
+          # 故先复制到纯 ASCII 路径再上传（图本身已提交入库，这里只便于下载预览）
+          mkdir -p artifact
+          latest=$(ls -t data/素材/背景/*.jpg 2>/dev/null | head -1)
+          if [ -z "$latest" ]; then
+            echo "::error::未找到生成的背景图"; exit 1
+          fi
+          cp "$latest" artifact/background.jpg
+          echo "准备上传：artifact/background.jpg（源自 $latest）"
+
       - name: 上传为 Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: 背景素材-${{ github.run_number }}
-          path: data/素材/背景/
+          name: background-${{ github.run_number }}
+          path: artifact/background.jpg
           if-no-files-found: error
