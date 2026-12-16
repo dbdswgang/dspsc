@@ -102,8 +102,7 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (!args.prompt) { console.error('用法: node scripts/zai_gen.js "画面描述" --out <路径> [--api]'); process.exit(2); }
   if (!args.out) { console.error('请用 --out 指定输出路径'); process.exit(2); }
-  // 登录态自愈：有效直接用，失效自动弹 Chrome 请用户登录一次并保存登录态。
-  // image.z.ai 是 Google 账号，无法静默刷新，掉线后需人工登录一次（验证码无法自动化）。
+  // 登录态自愈：有效直接用；失效先尝试邮箱密码无头自动登录，再弹窗人工登录。
   const authOk = await authGuard.ensure('zai', STATE_PATH);
   if (!authOk) {
     console.error('GEN_FAIL: 登录未完成，无法出图');
