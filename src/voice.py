@@ -128,10 +128,14 @@ def _synth_edge(text: str, out_mp3: Path) -> str:
     except ImportError as exc:
         raise TTSError("TTS_ENGINE=edge 需要：python -m pip install edge-tts") from exc
 
-    voice = os.environ.get("TTS_VOICE", "zh-CN-YunyangNeural")  # 云扬（男声·新闻播报）
+    # 默认云健（男声·激情有力），配低沉参数最接近「霸气青叔」的成熟气场。
+    # 云扬（zh-CN-YunyangNeural）为沉稳播报风，可用 TTS_VOICE 环境变量切回。
+    voice = os.environ.get("TTS_VOICE", "zh-CN-YunjianNeural")
+    rate = os.environ.get("TTS_RATE_EDGE", "-8%")   # 降速显沉稳
+    pitch = os.environ.get("TTS_PITCH_EDGE", "-8Hz")  # 降调显霸气
 
     async def _run() -> None:
-        communicate = edge_tts.Communicate(text, voice)
+        communicate = edge_tts.Communicate(text, voice, rate=rate, pitch=pitch)
         await communicate.save(str(out_mp3))
 
     try:
@@ -140,4 +144,4 @@ def _synth_edge(text: str, out_mp3: Path) -> str:
         raise TTSError(f"edge-tts 合成失败：{exc}") from exc
     if not out_mp3.exists() or out_mp3.stat().st_size < 1024:
         raise TTSError("edge-tts 未生成有效音频")
-    return f"edge-tts({voice})"
+    return f"edge-tts({voice}, rate={rate}, pitch={pitch})"
