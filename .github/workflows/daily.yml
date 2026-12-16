@@ -154,5 +154,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: 成片-${{ github.run_number }}
-          path: 成片/待审核/
+          # 只上传人工审核需要的文件，剔除合成中间产物（帧PNG/分段mp4/混音wav/字体），
+          # 否则 artifact 会膨胀到 ~200MB，其中 ~160MB 是下载时用不到的临时文件。
+          # Azure blob 国内单连接限速 ~30KB/s，体积直接从 155MB 降到 ~50MB。
+          path: |
+            成片/待审核/
+            !成片/待审核/**/_work/frames/**
+            !成片/待审核/**/_work/*.wav
+            !成片/待审核/**/_segments/**
           if-no-files-found: error

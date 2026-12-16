@@ -23,6 +23,25 @@
 
 云端产物在 Actions 运行的 Artifacts 里下载：`成片-<run号>`。换手机不影响，登录同一 GitHub 账号即可。
 
+### 快速下载成片（推荐，解决 Azure 直连慢）
+
+Artifact 存在微软 Azure，国内浏览器直接点下载只有 30~40KB/s（150MB 要下一个多小时）。用分段并发下载器可提速数倍到数十倍：
+
+```bash
+# 自动下载最近一次成功运行的成片（需 GH_TOKEN 环境变量）
+python scripts/download_artifact.py --latest --out _tmp/成片.zip
+
+# 或指定 run 号对应的 artifact id
+python scripts/download_artifact.py --id 16964288675 --out _tmp/成片.zip
+
+# 手机 Termux / 任意环境：调大并发（默认 16）
+python scripts/download_artifact.py --latest --out 成片.zip -n 24
+```
+
+脚本用 HTTP Range 把文件切成多段并发下载，带宽叠加；带断点重试与大小校验。若只想在浏览器里下，也可以——但会比较慢。
+
+> 云端上传已精简：只传成片 `video.mp4`、文案/信息卡/字幕、分镜配图，剔除帧 PNG、分段视频、混音 wav 和字体等中间产物，artifact 从约 200MB 降到约 50MB。
+
 ## 选题词三梯队挖掘
 
 围绕「东北出马民俗 / 北方民间信仰」，按三梯队模型产出细分主题词（排除仙缘、打窍、婴灵、冤亲债主等宽泛大词）：
