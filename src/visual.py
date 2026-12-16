@@ -22,7 +22,7 @@ class FontMissingError(RuntimeError):
 
 
 # 字幕配色：棕黄色文字 + 深色细描边（无背景块）。描边只是文字轮廓，不是背景块。
-SUBTITLE_COLOR = (176, 141, 87)      # 棕黄
+SUBTITLE_COLOR = (255, 222, 0)       # 亮金黄 #ffde00
 SUBTITLE_STROKE = (46, 36, 24)       # 深棕描边，保证浅色背景上可读
 
 
