@@ -34,7 +34,7 @@ VERTICAL_COLOR = "0xC8A96B"      # 竖排文案浅金
 
 TOP_LOGO = "三生堂"
 BOTTOM_LOGO = "@三生静心"
-VERTICAL_TEXT = "正信正念切勿迷信"   # 右侧竖排八字
+VERTICAL_TEXT = "民俗科普理性看待"   # 右侧竖排八字
 
 
 def _enabled(name: str) -> bool:
