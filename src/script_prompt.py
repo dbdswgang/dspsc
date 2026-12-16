@@ -355,16 +355,51 @@ def lint_script(text: str) -> dict:
     }
 
 
-def group_sentences(sentences: list[str], max_chars: int = 30) -> list[str]:
-    """把 15 字短句合并成字幕帧文本，避免帧数暴涨（画面/字幕仍同步）。"""
-    out: list[str] = []
+# 长句切短句的分隔点：中英文逗号/顿号/分号/冒号
+_CLAUSE_SEP = re.compile(r"[,，、;；:：]")
+
+
+def _clauses(sentence: str) -> list[str]:
+    """把一个长句按标点切成短子句。"""
+    parts = [p.strip() for p in _CLAUSE_SEP.split(sentence) if p.strip()]
+    return parts or [sentence.strip()]
+
+
+def group_sentences(sentences: list[str], max_chars: int = 18) -> list[str]:
+    """把口播句切成短句字幕帧（每帧不超过 max_chars 字）。
+
+    旧逻辑只合并不切分，DeepSeek 写的 40+ 字长句会整帧显示，字幕过长。
+    现在：先按逗号/顿号/分号/冒号拆成短子句，仍超长的按字数硬切，
+    再把相邻短子句拼成一帧（总长不超过 max_chars）。
+
+    画面/配音/分镜/配图仍以本函数输出为唯一来源，下标一一对应，不会乱序。
+    max_chars 可用环境变量 SHORTVIDEO_SUBTITLE_MAX_CHARS 覆盖。
+    """
+    try:
+        max_chars = max(8, int(os.environ.get("SHORTVIDEO_SUBTITLE_MAX_CHARS", str(max_chars))))
+    except ValueError:
+        pass
+
+    frames: list[str] = []
     buf = ""
-    for s in sentences:
-        if buf and len(buf) + len(s) > max_chars:
-            out.append(buf)
-            buf = s
-        else:
-            buf = f"{buf}{s}。" if buf else s + "。"
+    for sentence in sentences:
+        for clause in _clauses(sentence):
+            # 单个子句仍超长，按字数硬切
+            while len(clause) > max_chars:
+                if buf:
+                    frames.append(buf)
+                    buf = ""
+                frames.append(clause[:max_chars])
+                clause = clause[max_chars:]
+            if not clause:
+                continue
+            if not buf:
+                buf = clause
+            elif len(buf) + len(clause) + 1 <= max_chars:
+                buf = f"{buf}，{clause}"
+            else:
+                frames.append(buf)
+                buf = clause
     if buf:
-        out.append(buf)
-    return out or sentences
+        frames.append(buf)
+    return frames or sentences

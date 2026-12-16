@@ -21,6 +21,11 @@ class FontMissingError(RuntimeError):
     """找不到美人篆字体时抛出，禁止静默降级。"""
 
 
+# 字幕配色：棕黄色文字 + 深色细描边（无背景块）。描边只是文字轮廓，不是背景块。
+SUBTITLE_COLOR = (176, 141, 87)      # 棕黄
+SUBTITLE_STROKE = (46, 36, 24)       # 深棕描边，保证浅色背景上可读
+
+
 # 关键词 -> 背景素材子目录名。按文案命中数量选择最合适的主题背景。
 # 用户把免费网站下载的图放进 data/素材/背景/<主题>/ 即可自动匹配。
 BACKGROUND_THEMES: dict[str, list[str]] = {
@@ -214,31 +219,17 @@ def render_frames(
                 draw.text((w - 90 - tw2, 122), tag, font=_fallback_font(26),
                           fill=(180, 190, 215))
 
-            # 唯一字幕：中部偏下大字（美人篆，白色+深色描边，适应亮背景）
-            # 不使用底部黑条，让背景图完整露出
+            # 唯一字幕：中部偏下大字（美人篆，棕黄色 + 细描边）
+            # 不使用底部黑条、不加深色背景块，仅保留文字本身
             sub_lines = _wrap(draw, sentence, sub_font, w - 200)[:4]
             line_h = 92
             block_h = len(sub_lines) * line_h
             sy = int(h * 0.52) - block_h // 2  # 以画面 52% 高度为中心
-            # 半透明深色衬底用独立 RGBA 图层叠加，保证亮背景上文字可读
-            panel = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-            pd = ImageDraw.Draw(panel)
-            for line in sub_lines:
-                lw = draw.textlength(line, font=sub_font)
-                pad_x, pad_y = 28, 10
-                pd.rounded_rectangle(
-                    ((w - lw) / 2 - pad_x, sy - pad_y,
-                     (w + lw) / 2 + pad_x, sy + 78 + pad_y),
-                    radius=12, fill=(0, 0, 0, 130),
-                )
-                sy += line_h
-            img = Image.alpha_composite(img.convert("RGBA"), panel).convert("RGB")
-            draw = ImageDraw.Draw(img)
-            sy = int(h * 0.52) - block_h // 2
             for line in sub_lines:
                 lw = draw.textlength(line, font=sub_font)
                 draw.text(((w - lw) / 2, sy), line, font=sub_font,
-                          fill=(255, 255, 255), stroke_width=1, stroke_fill=(0, 0, 0))
+                          fill=SUBTITLE_COLOR, stroke_width=2,
+                          stroke_fill=SUBTITLE_STROKE)
                 sy += line_h
         else:
             # ===== 9:16 竖屏布局（SHORTVIDEO_ASPECT=9:16 时） =====
@@ -255,12 +246,11 @@ def render_frames(
             for line in body_lines:
                 draw.text((60, body_y), line, font=body_font, fill=(245, 245, 250))
                 body_y += 76
-            bar_top = h - 300
-            draw.rectangle((0, bar_top, w, h), fill=(0, 0, 0))
             sub_lines = _wrap(draw, sentence, sub_font, w - 80)[:3]
-            sy = bar_top + 45
+            sy = h - 360
             for line in sub_lines:
-                draw.text((40, sy), line, font=sub_font, fill=(255, 255, 255))
+                draw.text((40, sy), line, font=sub_font, fill=SUBTITLE_COLOR,
+                          stroke_width=2, stroke_fill=SUBTITLE_STROKE)
                 sy += 68
 
         p = out_dir / f"frame_{idx:04d}.png"
