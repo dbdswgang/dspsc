@@ -143,10 +143,9 @@ def pick_background(text: str) -> tuple[Path | None, str]:
 
 
 def _load_background(path: Path, w: int, h: int, seed: int) -> Image.Image:
-    """载入背景图并裁剪铺满画幅，叠自适应暗色蒙版保证字幕可读。
+    """载入背景图并裁剪铺满画幅，原样呈现（不叠任何暗色蒙版）。
 
-    亮色背景（如金色莲花）自动加深蒙版，暗色背景保持原样，
-    避免白字/金字与亮背景糊在一起。
+    字幕可读性由字幕自身的半透明衬底 + 白字深描边保证，不再整体压暗画面。
     """
     img = Image.open(path).convert("RGB")
     iw, ih = img.size
@@ -154,24 +153,7 @@ def _load_background(path: Path, w: int, h: int, seed: int) -> Image.Image:
     nw, nh = int(iw * scale), int(ih * scale)
     img = img.resize((nw, nh), Image.LANCZOS)
     left, top = (nw - w) // 2, (nh - h) // 2
-    img = img.crop((left, top, left + w, top + h))
-
-    # 估算画面平均亮度：越亮，蒙版越深
-    thumb = img.resize((32, 32))
-    pixels = list(thumb.getdata())
-    avg_lum = sum(0.299 * r + 0.587 * g + 0.114 * b for r, g, b in pixels) / len(pixels)
-    extra = int(max(0, (avg_lum - 90)) * 0.9)  # 亮度>90 开始加深，最多约 150
-    extra = min(extra, 150)
-
-    # 暗化蒙版：顶部稍暗（标题）、底部更暗（字幕条上方），叠加亮度自适应增量
-    overlay = Image.new("L", (w, h), 0)
-    od = ImageDraw.Draw(overlay)
-    for y in range(h):
-        t = y / max(h - 1, 1)
-        alpha = int(90 + 70 * t) + extra
-        od.line((0, y, w, y), fill=min(alpha, 235))
-    black = Image.new("RGB", (w, h), (0, 0, 0))
-    return Image.composite(black, img, overlay)
+    return img.crop((left, top, left + w, top + h))
 
 
 def render_frames(
@@ -220,14 +202,7 @@ def render_frames(
 
         if is_landscape:
             # ===== 16:9 横屏布局 =====
-            # 顶部标题（左对齐）
-            title_lines = _wrap(draw, title, title_font, w - 160)[:2]
-            y = 70
-            for line in title_lines:
-                draw.text((90, y), line, font=title_font, fill=(255, 224, 130),
-                          stroke_width=2, stroke_fill=(0, 0, 0))
-                y += 96
-
+            # 标题已按用户要求取消（不烧录到画面，标题仍留在发布信息卡里）
             # 右上角账号角标（仅首帧）
             if account and idx == 0:
                 acc_font = _fallback_font(38)
@@ -267,17 +242,13 @@ def render_frames(
                 sy += line_h
         else:
             # ===== 9:16 竖屏布局（SHORTVIDEO_ASPECT=9:16 时） =====
-            title_lines = _wrap(draw, title, title_font, w - 120)[:3]
-            y = 140
-            for line in title_lines:
-                draw.text((60, y), line, font=title_font, fill=(255, 224, 130))
-                y += 82
+            # 标题同样已取消
             if account and idx == 0:
                 acc_font = _fallback_font(40)
                 draw.text((60, 70), account, font=acc_font, fill=(150, 200, 255))
                 draw.text((60, 112), "专注民俗科普", font=_fallback_font(28),
                           fill=(180, 190, 215))
-            divider_y = y + 40
+            divider_y = 140
             draw.line((60, divider_y, w - 60, divider_y), fill=(255, 224, 130), width=4)
             body_y = divider_y + 90
             body_lines = _wrap(draw, sentence, body_font, w - 120)[:8]

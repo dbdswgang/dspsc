@@ -26,9 +26,15 @@ node_modules/
 package-lock.json
 scripts/.hellogen-state.json
 scripts/.zai-state.json
-# 用户上传的 BGM 音乐文件（版权由使用者负责，默认不入库；README 保留）
+# BGM 音乐文件入库（用户已确认入库，便于云端随机挑歌；版权由使用者负责）
 bgm/*
 !bgm/README.md
+!bgm/*.mp3
+!bgm/*.wav
+!bgm/*.m4a
+!bgm/*.flac
+!bgm/*.aac
+!bgm/*.ogg
 # 临时分析文件
 _tmp/
 _preview/
