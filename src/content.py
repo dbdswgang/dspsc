@@ -175,6 +175,19 @@ def _llm_script(topic: str, api_key: str) -> str:
             "Content-Type": "application/json",
         },
     )
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    return data["choices"][0]["message"]["content"].strip()
+    import concurrent.futures
+
+    def _call() -> str:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        return data["choices"][0]["message"]["content"].strip()
+
+    # 硬兜底：内层 60s 只管连接/单次读取，慢速持续吐字节时拦不住；
+    # 外层 120s 总超时强制中断，交上层降级到内置六板块模板，避免整轮静默卡住。
+    hard_timeout = float(os.environ.get("LLM_HARD_TIMEOUT", "120"))
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    future = executor.submit(_call)
+    try:
+        return future.result(timeout=hard_timeout)
+    finally:
+        executor.shutdown(wait=False)
