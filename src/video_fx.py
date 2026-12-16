@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import os
 import random
+import re
 import shutil
+import tempfile
 from pathlib import Path
 
 from . import config
@@ -32,7 +34,7 @@ TRANSITIONS = [
 LOGO_COLOR = "0xD9B25C"          # 左上/右下 logo 金棕色
 VERTICAL_COLOR = "0xC8A96B"      # 竖排文案浅金
 
-TOP_LOGO = "三生堂"
+TOP_LOGO = "三生静心"
 BOTTOM_LOGO = "@三生静心"
 VERTICAL_TEXT = "民俗科普理性看待"   # 右侧竖排八字
 
@@ -53,10 +55,34 @@ def vertical_enabled() -> bool:
     return _enabled("SHORTVIDEO_VERTICAL")
 
 
+def _asset_dir() -> Path:
+    """纯 ASCII 临时目录。
+
+    ffmpeg drawtext 的 fontfile 一旦指向含中文/非 ASCII 的路径，会在
+    字体解析阶段触发访问违例崩溃（实测 exit 0xC0000005）。因此字体与
+    竖排文案一律复制到系统临时目录下的 ASCII 路径再引用。
+    """
+    d = Path(tempfile.gettempdir()) / "shortvideo_assets" / f"pid{os.getpid()}"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _quote_path(p: Path) -> str:
+    """把本地路径转成 drawtext 可解析的 fontfile/textfile 值。
+
+    实测成功写法：正斜杠 + 盘符冒号转义为 ``C\\:`` + 整段单引号包裹。
+    仅转义冒号不加引号、或仅加引号不转义冒号，都会被滤镜解析器从盘符
+    冒号处切断，报 ``No option name near ...``。
+    """
+    fwd = p.as_posix()
+    fwd = re.sub(r"^([A-Za-z]):", r"\1\\:", fwd)
+    return f"'{fwd}'"
+
+
 def copy_font_ascii(work: Path) -> Path:
-    """把美人篆字体复制成 ASCII 文件名，避免中文路径在 ffmpeg filter 中解析失败。"""
+    """把美人篆字体复制到纯 ASCII 临时目录，避免中文路径导致 ffmpeg 崩溃。"""
     src = config.resolve_seal_font()
-    dst = work / "font_seal.ttf"
+    dst = _asset_dir() / "font_seal.ttf"
     if src:
         shutil.copyfile(src, dst)
         return dst
@@ -64,8 +90,8 @@ def copy_font_ascii(work: Path) -> Path:
 
 
 def write_vertical_file(work: Path) -> Path:
-    """竖排文案：每字一行写到 ASCII 文件，供 drawtext textfile 逐行渲染。"""
-    p = work / "vertical.txt"
+    """竖排文案：每字一行写到 ASCII 临时文件，供 drawtext textfile 逐行渲染。"""
+    p = _asset_dir() / "vertical.txt"
     p.write_text("\n".join(VERTICAL_TEXT), encoding="utf-8")
     return p
 
@@ -123,20 +149,20 @@ def build_overlay_filters(
     mod(t, 周期) 构造不规则时间窗实现"不定时"出现；alpha 在窗口两端淡入淡出。
     返回 (滤镜链字符串, 最终输出 label)。无叠加时返回 ("", in_label)。
     """
-    fp = font.as_posix().replace("'", "\\'")
-    vfp = vertical_file.as_posix().replace("'", "\\'")
+    fp = _quote_path(font)
+    vfp = _quote_path(vertical_file)
     filters: list[str] = []
     prev = f"[{in_label}]"
 
     if with_logo:
         period = 47.0
-        # 左上"三生堂"：周期 47s 内 [6,15] 出现，前后 1.5s 淡入淡出
+        # 左上"三生静心"：周期 47s 内 [6,15] 出现，前后 1.5s 淡入淡出
         a_top = (
             f"if(between(mod(t,{period}),6,15),"
             f"min(min((mod(t,{period})-6)/1.5,(15-mod(t,{period}))/1.5),1),0)"
         )
         filters.append(
-            f"{prev}drawtext=fontfile='{fp}':text='{_esc(TOP_LOGO)}':"
+            f"{prev}drawtext=fontfile={fp}:text='{_esc(TOP_LOGO)}':"
             f"fontsize=64:fontcolor={LOGO_COLOR}:x=72:y=64:"
             f"alpha='{_esc_expr(a_top)}'[lg1]"
         )
@@ -148,7 +174,7 @@ def build_overlay_filters(
         )
         # 右下角用固定坐标（text_h 对特殊字符计算不准，避免贴边被裁）
         filters.append(
-            f"{prev}drawtext=fontfile='{fp}':text='{_esc(BOTTOM_LOGO)}':"
+            f"{prev}drawtext=fontfile={fp}:text='{_esc(BOTTOM_LOGO)}':"
             f"fontsize=52:fontcolor={LOGO_COLOR}:"
             f"x=w-text_w-72:y=h-150:"
             f"alpha='{_esc_expr(a_bot)}'[lg2]"
@@ -159,7 +185,7 @@ def build_overlay_filters(
         # 竖排 textfile 的 text_h 只按单行计，不能用 (h-text_h)/2 居中，
         # 否则 8 行字会溢出底部。固定起点放在右上区域，避开右下 logo。
         filters.append(
-            f"{prev}drawtext=fontfile='{fp}':textfile='{vfp}':"
+            f"{prev}drawtext=fontfile={fp}:textfile={vfp}:"
             f"fontsize=36:fontcolor={VERTICAL_COLOR}:"
             f"line_spacing=0:x=w-100:y=90[vtxt]"
         )
