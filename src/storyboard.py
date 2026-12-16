@@ -365,6 +365,15 @@ def backend_chain() -> list[str]:
     return list(DEFAULT_CHAIN)
 
 
+def _web_credentials_present(backend: str) -> bool:
+    """是否配置了网页后端的邮箱密码（用于掉线后无头自动填表重登）。"""
+    if backend == "hellogen":
+        return bool(os.environ.get("HELLOGEN_EMAIL", "").strip()
+                    and os.environ.get("HELLOGEN_PASSWORD", "").strip())
+    return bool(os.environ.get("ZAI_EMAIL", "").strip()
+                and os.environ.get("ZAI_PASSWORD", "").strip())
+
+
 def _backend_ready(backend: str) -> tuple[bool, str]:
     """开跑前快速判断后端凭据/登录态是否就位，避免每张图都做无效尝试。"""
     if backend in ("hellogen", "zai"):
@@ -373,11 +382,13 @@ def _backend_ready(backend: str) -> tuple[bool, str]:
         if not (config.BASE / "scripts" / script).exists():
             return False, "脚本不存在"
         if not (config.BASE / "scripts" / name).exists():
-            # 云端无显示器、无弹窗能力：登录态未从 Secret 还原就直接跳过，
-            # 否则 gen 脚本只会失败并熔断，白白浪费一次尝试。
+            # 云端无显示器、无弹窗能力：登录态未从 Secret 还原时，若已配置
+            # 邮箱密码，交给 gen 脚本内 auth_guard 无头自动登录；否则直接跳过。
             if os.environ.get("SHORTVIDEO_CLOUD") == "1" \
                     or os.environ.get("GITHUB_ACTIONS") == "true":
-                return False, "云端未配置登录态 Secret"
+                if _web_credentials_present(backend):
+                    return True, "云端将用邮箱密码自动登录"
+                return False, "云端未配置登录态 Secret，也未配置邮箱密码"
             # 本地：gen 脚本内 auth_guard 会自动续期/弹窗登录一次。
             # 有 node_modules 才说明能跑网页自动化。
             if not (config.BASE / "node_modules" / "playwright-core").exists():
@@ -430,9 +441,8 @@ def _gen_with_hellogen(prompt: str, out: Path, timeout: int = 150) -> None:
     script = config.BASE / "scripts" / "hellogen_gen.js"
     if not script.exists():
         raise RuntimeError(f"找不到生图脚本：{script}")
-    state = config.BASE / "scripts" / ".hellogen-state.json"
-    if not state.exists():
-        raise RuntimeError("缺少 HelloGen 登录态，请先运行：node scripts/hellogen_login.js")
+    # 登录态缺失/失效时，脚本内 auth_guard 会先尝试邮箱密码自动登录，再续期/弹窗；
+    # 这里不前置拦截，自动登录失败由 node 返回非 0，上层按降级链处理。
     cmd = ["node", str(script), prompt, "--out", str(out), "--aspect", "16:9", "--timeout", str(timeout)]
     proc = _run_node(cmd, timeout + 60)
     # 脚本成功时 stdout 输出 JSON {"ok":true,...}
@@ -445,9 +455,8 @@ def _gen_with_zai_web(prompt: str, out: Path, timeout: int = 150) -> None:
     script = config.BASE / "scripts" / "zai_gen.js"
     if not script.exists():
         raise RuntimeError(f"找不到生图脚本：{script}")
-    state = config.BASE / "scripts" / ".zai-state.json"
-    if not state.exists():
-        raise RuntimeError("缺少 image.z.ai 登录态，请先运行：node scripts/zai_login.js")
+    # 登录态缺失/失效时，脚本内 auth_guard 会先尝试邮箱密码自动登录，再续期/弹窗；
+    # 这里不前置拦截，自动登录失败由 node 返回非 0，上层按降级链处理。
     # --api：直接调已抓包确认的站内生成接口，比模拟点击更稳、更快
     cmd = ["node", str(script), prompt, "--out", str(out), "--aspect", "16:9", "--api", "--timeout", str(timeout)]
     proc = _run_node(cmd, timeout + 60)
