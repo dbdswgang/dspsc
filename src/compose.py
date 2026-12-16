@@ -83,7 +83,7 @@ def compose(
             config.ffmpeg_bin(), "-y", "-loop", "1",
             "-framerate", str(config.FPS), "-i", str(frame),
             "-t", f"{seg_lengths[i]:.6f}",
-            "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
             "-vf", f"scale={config.VIDEO_WIDTH}:{config.VIDEO_HEIGHT}",
             "-an", str(seg),
         ])
@@ -132,7 +132,7 @@ def compose(
     n_video_inputs = n if use_xfade else 1
     cmd += [
         "-map", f"{n_video_inputs}:a",
-        "-c:v", "libx264", "-pix_fmt", "yuv420p",
+        "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "128k",
         "-shortest", "-movflags", "+faststart",
         str(out_mp4),
